@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useKaraoke } from '../context/KaraokeContext';
+import { useSmartMcViewState } from '../services/smartMcStore';
+import { calculateSmartMcDisplayDurationMs } from '../services/smartMc';
 import {
   MC_WANITA_TNI_AU_BIRU_DATA_URL,
   MC_WANITA_TNI_AU_LORENG_DATA_URL,
@@ -64,12 +66,12 @@ const McWanitaSvgFallback: React.FC<{ uniform: McUniformType }> = ({ uniform }) 
  * sementara karakter MC tampil bergantian antara Seragam Biru Langit dan Seragam Loreng di sisi kanan.
  */
 export const SmartMcBanner: React.FC = () => {
+  const { isTvMode } = useKaraoke();
   const {
     activeMcAnnouncement,
     isSmartMcVisible,
     isMcSpeaking,
-    isTvMode,
-  } = useKaraoke();
+  } = useSmartMcViewState();
 
   const [imgStage, setImgStage] = useState<'dataurl' | 'public' | 'svg'>('dataurl');
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -106,6 +108,7 @@ export const SmartMcBanner: React.FC = () => {
   const isSmallMobile = viewportWidth < 560;
   const isCompactLayout = viewportWidth < 900;
   const mcWidthPx = isSmallMobile ? 74 : isCompactLayout ? 130 : isTvMode ? 200 : 172;
+  const flyDurationSec = `${(calculateSmartMcDisplayDurationMs(activeMcAnnouncement) / 1000).toFixed(2)}s`;
 
   return (
     <aside
@@ -121,12 +124,9 @@ export const SmartMcBanner: React.FC = () => {
               left: '16px',
               right: '276px',
               zIndex: 99999,
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'flex-end',
-              justifyContent: 'flex-start',
               pointerEvents: 'none',
               boxSizing: 'border-box',
+              overflow: 'visible',
             }
           : {
               position: 'fixed',
@@ -136,17 +136,27 @@ export const SmartMcBanner: React.FC = () => {
               width: 'calc(100vw - 24px)',
               maxWidth: '960px',
               zIndex: 99999,
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'flex-end',
-              justifyContent: 'center',
               pointerEvents: 'none',
               boxSizing: 'border-box',
+              overflow: 'visible',
             }
       }
     >
-      {/* PANEL PANTUN: Hanya memuat teks Sampiran dan Isi Komando dengan font sangat besar & jelas */}
       <div
+        key={activeMcAnnouncement.id}
+        className="pantun-fly-pass"
+        style={{
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'flex-end',
+          justifyContent: isTvMode ? 'flex-start' : 'center',
+          pointerEvents: 'none',
+          animationDuration: flyDurationSec,
+        }}
+      >
+        {/* PANEL PANTUN: Hanya memuat teks Sampiran dan Isi Komando dengan font sangat besar & jelas */}
+        <div
         style={{
           flex: '1 1 auto',
           minWidth: 0,
@@ -279,9 +289,7 @@ export const SmartMcBanner: React.FC = () => {
                 width: '100%',
                 height: 'auto',
                 display: 'block',
-                filter: isBiruUniform
-                  ? 'drop-shadow(0 6px 16px rgba(14, 165, 233, 0.45))'
-                  : 'drop-shadow(0 6px 16px rgba(0, 0, 0, 0.85))',
+                transform: 'translateZ(0)',
                 userSelect: 'none',
               }}
             />
@@ -324,6 +332,7 @@ export const SmartMcBanner: React.FC = () => {
           />
           <span>{mcLabelText}</span>
         </div>
+      </div>
       </div>
     </aside>
   );

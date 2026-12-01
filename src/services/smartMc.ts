@@ -826,18 +826,17 @@ export function calculateSmartMcDisplayDurationMs(
     .split(/\s+/)
     .filter(Boolean).length;
 
-  // Hitung estimasi waktu baca wajar pada kecepatan 1.28x (sekitar 55ms/karakter atau 400ms/kata + jeda visual HUD)
-  const charBasedMs = 5000 + charCount * 55;
-  const wordBasedMs = 5000 + wordCount * 400;
+  // Durasi tampilan visual fly-pass agar pantun super pendek terbaca nyaman (9s - 12s)
+  const charBasedMs = 5500 + charCount * 42;
+  const wordBasedMs = 5500 + wordCount * 300;
   const computedMs = Math.max(charBasedMs, wordBasedMs);
 
-  // Minimum 11 detik agar pantun pendek terbaca nyaman, maksimum aman 28 detik
-  return Math.max(11000, Math.min(28000, Math.round(computedMs)));
+  return Math.max(9000, Math.min(12500, Math.round(computedMs)));
 }
 
 /**
  * Membuka kunci policy autoplay HTML5 <audio> saat interaksi pertama di layar TV Samsung / Android TV / browser.
- * Menggunakan elemen HTMLAudioElement persisten agar pemanggilan async (WebSocket/PeerJS) tetap berbunyi.
+ * Menggunakan elemen senyap terpisah untuk membuka kunci autoplay tanpa mengganggu pemutar lagu.
  */
 export function unlockSmartMcAudio(): void {
   if (typeof window === 'undefined') return;
@@ -946,7 +945,7 @@ function tryBrowserSpeechFallback(
           onFailed();
         }
       }
-    }, 1000);
+    }, 900);
     return true;
   } catch {
     return false;
@@ -968,12 +967,11 @@ export function stopSmartMcSpeech(): void {
     try {
       activeMcAudioRef.onended = null;
       activeMcAudioRef.onerror = null;
+      activeMcAudioRef.onabort = null;
       activeMcAudioRef.onloadedmetadata = null;
       activeMcAudioRef.onplaying = null;
       activeMcAudioRef.pause();
-      if (activeMcAudioRef !== unlockedAudioPoolEl) {
-        activeMcAudioRef.src = '';
-      }
+      activeMcAudioRef.src = '';
     } catch {
       // Abaikan error saat menghentikan audio di Tizen OS
     }
@@ -987,10 +985,10 @@ export function stopSmartMcSpeech(): void {
 }
 
 /**
- * Memutar suara MC Wanita yang merdu & ramah menggunakan HTML5 <audio> (`/api/tts` terlebih dahulu)
- * lalu fallback ke Web Speech API (non-Tizen) dan file MP3 lokal di `/public/sounds/`.
- * Callback `onEnd(usedRealSpeech)` memberi tahu pemanggil apakah narasi suara benar-benar selesai dibacakan
- * atau hanya memutar efek cadangan/blocked sehingga papan pantun tidak cepat menghilang.
+ * Memutar suara MC Wanita menggunakan instance HTML5 <audio> (`new Audio(...)`) terpisah & non-blocking
+ * sehingga pemutar lagu YouTube tetap berjalan normal secara paralel.
+ * Menjamin callback `onEnd` terpanggil saat selesai, error, atau melewati batas maksimal 6 detik
+ * agar volume musik (ducking) segera kembali normal dan tidak pernah tertahan pelan.
  */
 export function playSmartMcAudio(
   tierOrText: SmartMcTier | string = 'manual',
@@ -998,7 +996,7 @@ export function playSmartMcAudio(
   onEnd?: (usedRealSpeech?: boolean) => void,
   speechText?: string
 ): void {
-  // Cegah pantun lain sebelum pantun pertama selesai berbicara!
+  // Cegah pantun lain sebelum pantun pertama selesai berbicara
   if (isPlaybackActive) {
     return;
   }
@@ -1021,10 +1019,20 @@ export function playSmartMcAudio(
     'Vokalis Prajurit Diskomlekau, mari bernyanyi bersama.';
 
   let hasCompleted = false;
+  let candidateStallTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearCandidateStallTimer = () => {
+    if (candidateStallTimer) {
+      clearTimeout(candidateStallTimer);
+      candidateStallTimer = null;
+    }
+  };
+
   const finishOnce = (usedRealSpeech = false) => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     hasCompleted = true;
     isPlaybackActive = false;
+    clearCandidateStallTimer();
     if (fallbackSpeechTimerRef) {
       clearTimeout(fallbackSpeechTimerRef);
       fallbackSpeechTimerRef = null;
@@ -1033,8 +1041,11 @@ export function playSmartMcAudio(
       try {
         activeMcAudioRef.onended = null;
         activeMcAudioRef.onerror = null;
+        activeMcAudioRef.onabort = null;
         activeMcAudioRef.onloadedmetadata = null;
         activeMcAudioRef.onplaying = null;
+        activeMcAudioRef.pause();
+        activeMcAudioRef.src = '';
       } catch {}
       activeMcAudioRef = null;
     }
@@ -1046,50 +1057,27 @@ export function playSmartMcAudio(
     return;
   }
 
-  try {
-    if (!unlockedAudioPoolEl) {
-      unlockedAudioPoolEl = new Audio();
-      unlockedAudioPoolEl.preload = 'auto';
-    }
-  } catch {}
-
   onStart?.();
 
-  // Prioritaskan langsung endpoint /api/tts suara Indonesia agar tidak buang user-gesture pada file 404
   const ttsEndpoint = `/api/tts?text=${encodeURIComponent(resolvedText.slice(0, 260))}&tier=${encodeURIComponent(resolvedTier)}`;
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
   const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
 
-  // Safety timer dinamis disesuaikan dengan kecepatan baca 1.28x
-  const dynamicAudioLimitMs = Math.min(36000, Math.max(15000, resolvedText.length * 105 + 5500));
-  const startedAt = Date.now();
-  const scheduleSafetyTimer = (delayMs: number) => {
-    if (fallbackSpeechTimerRef) {
-      clearTimeout(fallbackSpeechTimerRef);
-    }
-    fallbackSpeechTimerRef = setTimeout(() => {
-      if (hasCompleted || sessionId !== activePlaybackSessionId) return;
-      const elapsed = Date.now() - startedAt;
-      const stillSpeakingHtmlAudio = Boolean(
-        activeMcAudioRef && !activeMcAudioRef.paused && !activeMcAudioRef.ended
-      );
-      const stillSpeakingWebSpeech = isBrowserSpeechSpeaking();
-
-      // Jika suara TTS masih aktif membaca dan belum melewati batas maksimal 50 detik, tunggu sebentar lagi
-      if ((stillSpeakingHtmlAudio || stillSpeakingWebSpeech) && elapsed < 50000) {
-        scheduleSafetyTimer(3000);
-        return;
-      }
-      finishOnce(stillSpeakingHtmlAudio || stillSpeakingWebSpeech);
-    }, delayMs);
-  };
-
-  scheduleSafetyTimer(dynamicAudioLimitMs);
+  // Batas aman maksimal 6 detik untuk audio pantun & ducking agar volume lagu tidak pernah tertahan pelan
+  const MAX_MC_AUDIO_MS = 6000;
+  fallbackSpeechTimerRef = setTimeout(() => {
+    if (hasCompleted || sessionId !== activePlaybackSessionId) return;
+    const stillSpeaking = Boolean(
+      (activeMcAudioRef && !activeMcAudioRef.paused && !activeMcAudioRef.ended) || isBrowserSpeechSpeaking()
+    );
+    finishOnce(stillSpeaking);
+  }, MAX_MC_AUDIO_MS);
 
   let speechAttempted = false;
 
   const tryPlayCandidate = (index: number) => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
+    clearCandidateStallTimer();
 
     // Jika /api/tts gagal, coba Web Speech API (bahasa Indonesia) terlebih dahulu sebelum jingle MP3
     if (index === 1 && !speechAttempted) {
@@ -1109,7 +1097,7 @@ export function playSmartMcAudio(
       try {
         audioFx.playSmartMc(resolvedTier);
       } catch {}
-      setTimeout(() => finishOnce(false), 2000);
+      setTimeout(() => finishOnce(false), 1200);
       return;
     }
 
@@ -1118,7 +1106,8 @@ export function playSmartMcAudio(
     let attemptSettled = false;
 
     try {
-      const audio = index === 0 && unlockedAudioPoolEl ? unlockedAudioPoolEl : new Audio();
+      // Gunakan instance HTML5 Audio terpisah dan non-blocking untuk setiap pantun
+      const audio = new Audio();
       const targetRate = isTtsOrVoiceMp3 ? 1.28 : 1.0;
       const applyVoiceSpeed = () => {
         try {
@@ -1130,25 +1119,18 @@ export function playSmartMcAudio(
         } catch {}
       };
 
-      audio.onended = null;
-      audio.onerror = null;
-      audio.onloadedmetadata = applyVoiceSpeed;
-      audio.onplaying = applyVoiceSpeed;
-      audio.src = src;
-      audio.preload = 'auto';
-      audio.volume = 1.0;
-      applyVoiceSpeed();
-      activeMcAudioRef = audio;
-
       const advanceToNext = () => {
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
         attemptSettled = true;
+        clearCandidateStallTimer();
         try {
           audio.onended = null;
           audio.onerror = null;
+          audio.onabort = null;
           audio.onloadedmetadata = null;
           audio.onplaying = null;
           audio.pause();
+          audio.src = '';
         } catch {}
         if (activeMcAudioRef === audio) {
           activeMcAudioRef = null;
@@ -1156,13 +1138,32 @@ export function playSmartMcAudio(
         tryPlayCandidate(index + 1);
       };
 
+      audio.onloadedmetadata = applyVoiceSpeed;
+      audio.onplaying = () => {
+        clearCandidateStallTimer();
+        applyVoiceSpeed();
+      };
       audio.onended = () => {
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
         attemptSettled = true;
+        clearCandidateStallTimer();
         finishOnce(isTtsOrVoiceMp3);
       };
-
       audio.onerror = advanceToNext;
+      audio.onabort = advanceToNext;
+
+      audio.preload = 'auto';
+      audio.volume = 1.0;
+      audio.src = src;
+      applyVoiceSpeed();
+      activeMcAudioRef = audio;
+
+      // Guard jika sumber audio lambat/stall di jaringan Smart TV: lanjut cepat ke fallback berikutnya
+      candidateStallTimer = setTimeout(() => {
+        if (!attemptSettled && audio.paused && audio.currentTime === 0) {
+          advanceToNext();
+        }
+      }, 2200);
 
       const playPromise = audio.play();
       applyVoiceSpeed();
@@ -1172,6 +1173,7 @@ export function playSmartMcAudio(
     } catch {
       if (!attemptSettled) {
         attemptSettled = true;
+        clearCandidateStallTimer();
         tryPlayCandidate(index + 1);
       }
     }

@@ -10,8 +10,12 @@ import {
   unlockSmartMcAudio,
   isSmartMcPlaying,
   calculateSmartMcDisplayDurationMs,
-  isBrowserSpeechSpeaking,
 } from '../services/smartMc';
+import {
+  getSmartMcSnapshot,
+  updateSmartMcStore,
+  resetSmartMcStore,
+} from '../services/smartMcStore';
 import { useWebRTCAudioReceiver, ActiveWirelessMic } from '../hooks/useWebRTCAudioReceiver';
 import { useKaraokeScoring, LiveScoringState } from '../hooks/useKaraokeScoring';
 import { getSignalingWebSocketUrl } from '../services/signaling';
@@ -270,10 +274,16 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const [remoteNotifications, setRemoteNotifications] = useState<RemoteNotification[]>([]);
   const [activeReactions, setActiveReactions] = useState<ScreenReaction[]>([]);
 
-  // Smart MC Diskomlekau & Audio Ducking State
-  const [activeMcAnnouncement, setActiveMcAnnouncement] = useState<SmartMcAnnouncement | null>(null);
-  const [isMcSpeaking, setIsMcSpeaking] = useState<boolean>(false);
-  const [isSmartMcVisible, setIsSmartMcVisible] = useState<boolean>(false);
+  // Smart MC Diskomlekau & Audio Ducking State (Terisolasi di smartMcStore agar pemutar video tidak pernah re-render)
+  const setActiveMcAnnouncement = useCallback((announcement: SmartMcAnnouncement | null) => {
+    updateSmartMcStore({ activeMcAnnouncement: announcement });
+  }, []);
+  const setIsMcSpeaking = useCallback((speaking: boolean) => {
+    updateSmartMcStore({ isMcSpeaking: speaking });
+  }, []);
+  const setIsSmartMcVisible = useCallback((visible: boolean) => {
+    updateSmartMcStore({ isSmartMcVisible: visible });
+  }, []);
   const [isPlayerEnded, setIsPlayerEnded] = useState<boolean>(false);
   const isPlayerEndedRef = useRef<boolean>(false);
   const isPlayingRef = useRef<boolean>(false);
@@ -287,6 +297,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const lastMcTriggerTimeRef = useRef<number>(0);
   const preDuckVolumeRef = useRef<number>(100);
   const isDuckingRef = useRef<boolean>(false);
+  const duckRampTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const duckFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -375,24 +387,70 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     }
   }, []);
 
-  // Audio Ducking: kecilkan sementara musik karaoke saat Smart MC berbicara, lalu kembalikan ke volume asal
+  const clearDuckTimers = useCallback(() => {
+    if (duckRampTimersRef.current.length > 0) {
+      duckRampTimersRef.current.forEach((t) => clearTimeout(t));
+      duckRampTimersRef.current = [];
+    }
+    if (duckFailsafeTimerRef.current) {
+      clearTimeout(duckFailsafeTimerRef.current);
+      duckFailsafeTimerRef.current = null;
+    }
+  }, []);
+
+  const stopAudioDuckingRef = useRef<() => void>(() => {});
+
+  // Audio Ducking non-blocking: turunkan volume lagu secara cepat & halus ke ~0.40 (range 0.35-0.45),
+  // bukan 0/mute, dengan failsafe otomatis <= 6 detik agar volume lagu tidak pernah tertahan pelan.
   const startAudioDucking = useCallback(() => {
+    clearDuckTimers();
     if (!isDuckingRef.current) {
       preDuckVolumeRef.current = audioVolumeRef.current;
       isDuckingRef.current = true;
     }
-    const duckedVol = Math.max(15, Math.round(preDuckVolumeRef.current * 0.25));
-    applyHardwarePlayerVolume(duckedVol, isMutedRef.current);
-    setMusicBoostMultiplier(0.35);
-  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier]);
+    const baseVol = Math.max(0, Math.min(100, preDuckVolumeRef.current || audioVolumeRef.current || 100));
+    const duckedVol = baseVol > 0 ? Math.max(18, Math.round(baseVol * 0.4)) : 0;
+
+    if (!isMutedRef.current && baseVol > 0) {
+      const midVol = Math.round((baseVol + duckedVol) / 2);
+      applyHardwarePlayerVolume(midVol, false);
+      const rampTimer = setTimeout(() => {
+        if (isDuckingRef.current) {
+          applyHardwarePlayerVolume(duckedVol, isMutedRef.current);
+        }
+      }, 75);
+      duckRampTimersRef.current.push(rampTimer);
+    }
+    setMusicBoostMultiplier(0.4);
+
+    duckFailsafeTimerRef.current = setTimeout(() => {
+      stopAudioDuckingRef.current();
+    }, 6000);
+  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier, clearDuckTimers]);
 
   const stopAudioDucking = useCallback(() => {
+    clearDuckTimers();
     if (!isDuckingRef.current) return;
     isDuckingRef.current = false;
-    const restoreVol = Math.max(0, Math.min(100, preDuckVolumeRef.current || audioVolumeRef.current));
-    applyHardwarePlayerVolume(restoreVol, isMutedRef.current);
+    const restoreVol = Math.max(0, Math.min(100, preDuckVolumeRef.current || audioVolumeRef.current || 100));
+    if (!isMutedRef.current && restoreVol > 0) {
+      const midVol = Math.round(restoreVol * 0.7);
+      applyHardwarePlayerVolume(midVol, false);
+      const restoreTimer = setTimeout(() => {
+        if (!isDuckingRef.current) {
+          applyHardwarePlayerVolume(restoreVol, isMutedRef.current);
+        }
+      }, 75);
+      duckRampTimersRef.current.push(restoreTimer);
+    } else {
+      applyHardwarePlayerVolume(restoreVol, isMutedRef.current);
+    }
     setMusicBoostMultiplier(1.45);
-  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier]);
+  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier, clearDuckTimers]);
+
+  useEffect(() => {
+    stopAudioDuckingRef.current = stopAudioDucking;
+  }, [stopAudioDucking]);
 
   // Unlock Audio Smart MC & AudioContext pada interaksi pertama layar TV/Master
   const unlockTvAudio = useCallback(() => {
@@ -2330,9 +2388,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     isMcSpeakingRef.current = false;
     stopSmartMcSpeech();
     stopAudioDucking();
-    setIsMcSpeaking(false);
-    setIsSmartMcVisible(false);
-    setActiveMcAnnouncement(null);
+    resetSmartMcStore();
     broadcastMcStatus(false);
   }, [stopAudioDucking, broadcastMcStatus]);
 
@@ -2680,7 +2736,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   }, [isPlaying, currentSong?.id]);
 
   const replaySmartMcSpeech = useCallback(() => {
-    if (!activeMcAnnouncement) return;
+    const currentAnn = getSmartMcSnapshot().activeMcAnnouncement;
+    if (!currentAnn) return;
     // Cegah pantun/suara MC baru memotong pantun yang masih aktif berbicara
     if (isMcSpeakingRef.current || isSmartMcPlaying()) {
       return;
@@ -2701,66 +2758,36 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       broadcastMcStatus(true);
     } catch {}
 
-    const readingDurationMs = calculateSmartMcDisplayDurationMs(activeMcAnnouncement);
-    const startedAt = Date.now();
-    const scheduleReplayClose = (delayMs: number) => {
-      if (mcDismissTimerRef.current) {
-        clearTimeout(mcDismissTimerRef.current);
-      }
-      mcDismissTimerRef.current = setTimeout(() => {
-        const elapsed = Date.now() - startedAt;
-        if ((isMcSpeakingRef.current || isSmartMcPlaying() || isBrowserSpeechSpeaking()) && elapsed < 42000) {
-          scheduleReplayClose(3000);
-          return;
-        }
-        stopSmartMcSpeech();
-        stopAudioDucking();
-        isMcSpeakingRef.current = false;
-        setIsSmartMcVisible(false);
-        setActiveMcAnnouncement(null);
-        setIsMcSpeaking(false);
-        try {
-          broadcastMcStatus(false);
-        } catch {}
-      }, delayMs);
-    };
-
-    scheduleReplayClose(readingDurationMs);
+    const readingDurationMs = calculateSmartMcDisplayDurationMs(currentAnn);
+    mcDismissTimerRef.current = setTimeout(() => {
+      stopSmartMcSpeech();
+      stopAudioDucking();
+      isMcSpeakingRef.current = false;
+      resetSmartMcStore();
+      try {
+        broadcastMcStatus(false);
+      } catch {}
+    }, readingDurationMs);
 
     speakSmartMcIndonesian(
-      activeMcAnnouncement.tier,
+      currentAnn.tier,
       () => {
         startAudioDucking();
         isMcSpeakingRef.current = true;
         setIsMcSpeaking(true);
       },
-      (usedRealSpeech = false) => {
+      () => {
+        // Segera kembalikan volume musik begitu suara pantun selesai, error, atau melewati batas 6 detik
         stopAudioDucking();
         isMcSpeakingRef.current = false;
         setIsMcSpeaking(false);
         try {
           broadcastMcStatus(false);
         } catch {}
-
-        // Jika suara TTS asli selesai dibacakan, beri jeda aman 2 detik lalu tutup
-        // Jika TTS diblokir/fallback non-suara, biarkan timer dinamis menjaga papan agar tetap terbaca utuh
-        if (usedRealSpeech) {
-          if (mcDismissTimerRef.current) {
-            clearTimeout(mcDismissTimerRef.current);
-            mcDismissTimerRef.current = null;
-          }
-          if (mcAudioEndWaitTimerRef.current) {
-            clearTimeout(mcAudioEndWaitTimerRef.current);
-          }
-          mcAudioEndWaitTimerRef.current = setTimeout(() => {
-            setIsSmartMcVisible(false);
-            setActiveMcAnnouncement(null);
-          }, 2000);
-        }
       },
-      activeMcAnnouncement.fullSpeechText
+      currentAnn.fullSpeechText
     );
-  }, [activeMcAnnouncement, startAudioDucking, stopAudioDucking, broadcastMcStatus]);
+  }, [startAudioDucking, stopAudioDucking, broadcastMcStatus, setIsMcSpeaking]);
 
   const triggerSmartMc = useCallback(
     (options?: {
@@ -2847,43 +2874,30 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         mcAudioEndWaitTimerRef.current = null;
       }
 
-      // Kunci langsung secara sinkron sebelum audio diputar agar tidak ada panggilan kedua yang menembus
+      // Update store terisolasi secara sinkron agar komponen video player TIDAK pernah re-render
       isMcSpeakingRef.current = true;
-      setIsMcSpeaking(true);
-      setActiveMcAnnouncement(announcement);
-      setIsSmartMcVisible(true);
+      updateSmartMcStore({
+        activeMcAnnouncement: announcement,
+        isSmartMcVisible: true,
+        isMcSpeaking: true,
+      });
       try {
         broadcastMcStatus(true);
       } catch {}
 
-      // Durasi tampil dinamis berdasarkan panjang teks pantun lengkap (18.5s - 40s),
-      // dan otomatis menunggu jika suara TTS masih aktif berbicara hingga batas aman 48s.
+      // Durasi visual fly-pass selaras dengan animasi CSS translate3d (9s - 12.5s)
       const readingDurationMs = calculateSmartMcDisplayDurationMs(announcement);
-      const startedAt = Date.now();
-      const scheduleAutoClose = (delayMs: number) => {
-        if (mcDismissTimerRef.current) {
-          clearTimeout(mcDismissTimerRef.current);
-        }
-        mcDismissTimerRef.current = setTimeout(() => {
-          const elapsed = Date.now() - startedAt;
-          if ((isMcSpeakingRef.current || isSmartMcPlaying() || isBrowserSpeechSpeaking()) && elapsed < 48000) {
-            scheduleAutoClose(3000);
-            return;
-          }
-          stopSmartMcSpeech();
-          stopAudioDucking();
-          isMcSpeakingRef.current = false;
-          setActiveMcAnnouncement(null);
-          setIsSmartMcVisible(false);
-          setIsMcSpeaking(false);
-          try {
-            broadcastMcStatus(false);
-          } catch {}
-        }, delayMs);
-      };
+      mcDismissTimerRef.current = setTimeout(() => {
+        stopSmartMcSpeech();
+        stopAudioDucking();
+        isMcSpeakingRef.current = false;
+        resetSmartMcStore();
+        try {
+          broadcastMcStatus(false);
+        } catch {}
+      }, readingDurationMs);
 
-      scheduleAutoClose(readingDurationMs);
-
+      // Putar audio pantun via instance HTML5 Audio terpisah & non-blocking paralel dengan lagu karaoke
       speakSmartMcIndonesian(
         announcement.tier,
         () => {
@@ -2892,6 +2906,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           setIsMcSpeaking(true);
         },
         (usedRealSpeech = false) => {
+          // Segera kembalikan volume musik ke normal saat audio selesai, error, atau melewati batas 6 detik
           stopAudioDucking();
           isMcSpeakingRef.current = false;
           setIsMcSpeaking(false);
@@ -2900,21 +2915,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           } catch {}
 
           options?.onSpeechEnd?.(usedRealSpeech);
-
-          // Jika suara TTS/MC selesai membacakan pantun, tahan papan selama 2.5 detik jeda aman sebelum ditutup
-          if (usedRealSpeech && !options?.onSpeechEnd) {
-            if (mcDismissTimerRef.current) {
-              clearTimeout(mcDismissTimerRef.current);
-              mcDismissTimerRef.current = null;
-            }
-            if (mcAudioEndWaitTimerRef.current) {
-              clearTimeout(mcAudioEndWaitTimerRef.current);
-            }
-            mcAudioEndWaitTimerRef.current = setTimeout(() => {
-              setIsSmartMcVisible(false);
-              setActiveMcAnnouncement(null);
-            }, 2500);
-          }
         },
         announcement.fullSpeechText
       );
@@ -2958,7 +2958,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         }).catch(() => {});
       }
     },
-    [currentScoreData, juryVotes, defaultSingerName, currentSong, broadcastMessage, broadcastMcStatus, startAudioDucking, stopAudioDucking, broadcastToPeers, roomId]
+    [currentScoreData, juryVotes, defaultSingerName, currentSong, broadcastMessage, broadcastMcStatus, startAudioDucking, stopAudioDucking, broadcastToPeers, roomId, setIsMcSpeaking]
   );
 
   const triggerSmartMcRef = useRef(triggerSmartMc);
@@ -3745,9 +3745,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         juryVotes,
         submitJuryVote,
         getJuryAverageSummary,
-        activeMcAnnouncement,
-        isMcSpeaking,
-        isSmartMcVisible,
+        activeMcAnnouncement: getSmartMcSnapshot().activeMcAnnouncement,
+        isMcSpeaking: getSmartMcSnapshot().isMcSpeaking,
+        isSmartMcVisible: getSmartMcSnapshot().isSmartMcVisible,
         setIsSmartMcVisible,
         isPlayerEnded,
         triggerSmartMc,

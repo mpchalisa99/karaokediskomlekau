@@ -31,6 +31,7 @@ import { getCheerText } from './CheerCharacterOverlay';
 import { DiskomlekLeadershipBadge } from './DiskomlekLeadershipBadges';
 import { SmartMcBanner } from './SmartMcBanner';
 import { MemoizedTvYouTubeEmbed } from './MemoizedYouTubePlayer';
+import { getSmartMcSnapshot } from '../services/smartMcStore';
 
 interface TVStageModeProps {
   standalone?: boolean;
@@ -65,7 +66,6 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     isMuted,
     triggerSmartMc,
     dismissSmartMc,
-    isSmartMcVisible,
     connectionStatus,
     unlockTvAudio,
   } = useKaraoke();
@@ -192,7 +192,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
       const isPlayPause = keyCode === 10252 || keyCode === 415 || keyCode === 19 || keyCode === 32 || key === ' ';
 
       // Jika popup kartu Smart MC sedang tampil di TV, tekan Back/Escape/OK/Enter langsung menutupnya
-      if (isSmartMcVisible) {
+      if (getSmartMcSnapshot().isSmartMcVisible) {
         if (isReturnOrBack || isEnterOrOk) {
           e.preventDefault();
           e.stopPropagation();
@@ -214,7 +214,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isTvMode, standalone, togglePlayPause, handleExit, unlockTvAudio, isSmartMcVisible, dismissSmartMc]);
+  }, [isTvMode, standalone, togglePlayPause, handleExit, unlockTvAudio, dismissSmartMc]);
 
   // Deteksi event lagu & progres playback dari YouTube iframe untuk auto-scoring 60 detik & auto-play di TV
   useEffect(() => {
