@@ -292,6 +292,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const lastMcUniformRef = useRef<McUniformType>('loreng');
   const mcDismissTimerRef = useRef<any>(null);
   const mcAudioEndWaitTimerRef = useRef<any>(null);
+  const mcHardSafetyTimerRef = useRef<any>(null);
+  const minDisplayElapsedRef = useRef<boolean>(true);
   const endTransitionTimerRef = useRef<any>(null);
   const isAwaitingEndTransitionQueueSkipRef = useRef<boolean>(false);
   const lastMcTriggerTimeRef = useRef<number>(0);
@@ -2342,6 +2344,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       clearTimeout(mcAudioEndWaitTimerRef.current);
       mcAudioEndWaitTimerRef.current = null;
     }
+    if (mcHardSafetyTimerRef.current) {
+      clearTimeout(mcHardSafetyTimerRef.current);
+      mcHardSafetyTimerRef.current = null;
+    }
+    minDisplayElapsedRef.current = true;
     if (endTransitionTimerRef.current) {
       clearTimeout(endTransitionTimerRef.current);
       endTransitionTimerRef.current = null;
@@ -2428,7 +2435,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           isManual: false,
           broadcast: true,
         });
-      }, 350);
+      }, 1200);
     },
     [currentSong, broadcastMessage, roomId, defaultSingerName, playerRef, isMuted, audioVolume, clearSmartMcImmediately, setTrackedCurrentSinger]
   );
@@ -2572,7 +2579,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             isManual: false,
             broadcast: true,
           });
-        }, 350);
+        }, 1200);
 
         return remaining;
       });
@@ -2713,23 +2720,51 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       clearTimeout(mcAudioEndWaitTimerRef.current);
       mcAudioEndWaitTimerRef.current = null;
     }
+    if (mcHardSafetyTimerRef.current) {
+      clearTimeout(mcHardSafetyTimerRef.current);
+      mcHardSafetyTimerRef.current = null;
+    }
 
+    minDisplayElapsedRef.current = false;
     isMcSpeakingRef.current = true;
     setIsMcSpeaking(true);
     try {
       broadcastMcStatus(true);
     } catch {}
 
-    const readingDurationMs = calculateSmartMcDisplayDurationMs(currentAnn);
-    mcDismissTimerRef.current = setTimeout(() => {
-      stopSmartMcSpeech();
-      stopAudioDucking();
+    const closeBannerSafely = () => {
+      if (mcDismissTimerRef.current) {
+        clearTimeout(mcDismissTimerRef.current);
+        mcDismissTimerRef.current = null;
+      }
+      if (mcAudioEndWaitTimerRef.current) {
+        clearTimeout(mcAudioEndWaitTimerRef.current);
+        mcAudioEndWaitTimerRef.current = null;
+      }
+      if (mcHardSafetyTimerRef.current) {
+        clearTimeout(mcHardSafetyTimerRef.current);
+        mcHardSafetyTimerRef.current = null;
+      }
       isMcSpeakingRef.current = false;
       resetSmartMcStore();
       try {
         broadcastMcStatus(false);
       } catch {}
+    };
+
+    const readingDurationMs = calculateSmartMcDisplayDurationMs(currentAnn);
+    mcDismissTimerRef.current = setTimeout(() => {
+      minDisplayElapsedRef.current = true;
+      // Jangan tutup atau hentikan suara jika pantun masih sedang dibacakan
+      if (!isMcSpeakingRef.current && !isSmartMcPlaying()) {
+        closeBannerSafely();
+      }
     }, readingDurationMs);
+
+    mcHardSafetyTimerRef.current = setTimeout(() => {
+      stopSmartMcSpeech();
+      closeBannerSafely();
+    }, 26000);
 
     speakSmartMcIndonesian(
       currentAnn.tier,
@@ -2739,13 +2774,15 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         setIsMcSpeaking(true);
       },
       () => {
-        // Segera kembalikan volume musik begitu suara pantun selesai, error, atau melewati batas 6 detik
         stopAudioDucking();
         isMcSpeakingRef.current = false;
         setIsMcSpeaking(false);
         try {
           broadcastMcStatus(false);
         } catch {}
+        if (minDisplayElapsedRef.current && !isSmartMcPlaying()) {
+          mcAudioEndWaitTimerRef.current = setTimeout(closeBannerSafely, 1000);
+        }
       },
       currentAnn.fullSpeechText
     );
@@ -2835,6 +2872,12 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         clearTimeout(mcAudioEndWaitTimerRef.current);
         mcAudioEndWaitTimerRef.current = null;
       }
+      if (mcHardSafetyTimerRef.current) {
+        clearTimeout(mcHardSafetyTimerRef.current);
+        mcHardSafetyTimerRef.current = null;
+      }
+
+      minDisplayElapsedRef.current = false;
 
       // Update store terisolasi secara sinkron agar komponen video player TIDAK pernah re-render
       isMcSpeakingRef.current = true;
@@ -2843,21 +2886,41 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         isSmartMcVisible: true,
         isMcSpeaking: true,
       });
-      try {
-        broadcastMcStatus(true);
-      } catch {}
 
-      // Durasi visual fly-pass selaras dengan animasi CSS translate3d (9s - 12.5s)
-      const readingDurationMs = calculateSmartMcDisplayDurationMs(announcement);
-      mcDismissTimerRef.current = setTimeout(() => {
-        stopSmartMcSpeech();
-        stopAudioDucking();
+      const closeBannerSafely = () => {
+        if (mcDismissTimerRef.current) {
+          clearTimeout(mcDismissTimerRef.current);
+          mcDismissTimerRef.current = null;
+        }
+        if (mcAudioEndWaitTimerRef.current) {
+          clearTimeout(mcAudioEndWaitTimerRef.current);
+          mcAudioEndWaitTimerRef.current = null;
+        }
+        if (mcHardSafetyTimerRef.current) {
+          clearTimeout(mcHardSafetyTimerRef.current);
+          mcHardSafetyTimerRef.current = null;
+        }
         isMcSpeakingRef.current = false;
         resetSmartMcStore();
         try {
           broadcastMcStatus(false);
         } catch {}
+      };
+
+      // Durasi tampil minimum: JANGAN pernah hentikan suara jika pantun masih sedang dibacakan
+      const readingDurationMs = calculateSmartMcDisplayDurationMs(announcement);
+      mcDismissTimerRef.current = setTimeout(() => {
+        minDisplayElapsedRef.current = true;
+        if (!isMcSpeakingRef.current && !isSmartMcPlaying()) {
+          closeBannerSafely();
+        }
       }, readingDurationMs);
+
+      // Batas aman maksimal 26 detik agar papan tidak tertahan selamanya jika audio gagal total
+      mcHardSafetyTimerRef.current = setTimeout(() => {
+        stopSmartMcSpeech();
+        closeBannerSafely();
+      }, 26000);
 
       // Putar audio pantun via instance HTML5 Audio terpisah & non-blocking paralel dengan lagu karaoke
       speakSmartMcIndonesian(
@@ -2868,13 +2931,16 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           setIsMcSpeaking(true);
         },
         (usedRealSpeech = false) => {
-          // Segera kembalikan volume musik ke normal saat audio selesai, error, atau melewati batas 6 detik
           stopAudioDucking();
           isMcSpeakingRef.current = false;
           setIsMcSpeaking(false);
           try {
             broadcastMcStatus(false);
           } catch {}
+
+          if (minDisplayElapsedRef.current && !isSmartMcPlaying()) {
+            mcAudioEndWaitTimerRef.current = setTimeout(closeBannerSafely, 1000);
+          }
 
           options?.onSpeechEnd?.(usedRealSpeech);
         },
@@ -2894,30 +2960,32 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           score: announcement.score,
           isManual: isManualTrigger,
         };
+        // Tunda ringan sinkronisasi jaringan (180ms) dan kirim 1 event terpadu per channel agar tidak membebani buffering lagu
+        setTimeout(() => {
+          try {
+            broadcastMessage('SHOW_PANTUN', mcPayload);
+          } catch {}
+          try {
+            broadcastToPeers({
+              action: 'SHOW_PANTUN' as any,
+              payload: mcPayload,
+            });
+          } catch {}
+          fetch('/api/room-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              roomId,
+              action: 'SHOW_PANTUN',
+              announcement,
+              payload: mcPayload,
+            }),
+          }).catch(() => {});
+        }, 180);
+      } else {
         try {
-          broadcastMessage('SHOW_PANTUN', mcPayload);
-          broadcastMessage('TRIGGER_SMART_MC', mcPayload);
+          broadcastMcStatus(true);
         } catch {}
-        try {
-          broadcastToPeers({
-            action: 'SHOW_PANTUN' as any,
-            payload: mcPayload,
-          });
-          broadcastToPeers({
-            action: 'TRIGGER_SMART_MC',
-            payload: mcPayload,
-          });
-        } catch {}
-        fetch('/api/room-sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomId,
-            action: 'SHOW_PANTUN',
-            announcement,
-            payload: mcPayload,
-          }),
-        }).catch(() => {});
       }
     },
     [currentScoreData, juryVotes, defaultSingerName, currentSong, broadcastMessage, broadcastMcStatus, startAudioDucking, stopAudioDucking, broadcastToPeers, roomId, setIsMcSpeaking]

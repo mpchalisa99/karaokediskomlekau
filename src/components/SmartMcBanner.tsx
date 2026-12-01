@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useKaraoke } from '../context/KaraokeContext';
 import { useSmartMcViewState } from '../services/smartMcStore';
-import { calculateSmartMcDisplayDurationMs } from '../services/smartMc';
 import {
   MC_WANITA_TNI_AU_BIRU_DATA_URL,
   MC_WANITA_TNI_AU_LORENG_DATA_URL,
@@ -82,14 +81,32 @@ export const SmartMcBanner: React.FC = () => {
     if (typeof window === 'undefined') return;
     const handleResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+
+    // Pre-decode kedua aset MC satu kali di latar belakang agar tidak membebani main thread saat pantun muncul
+    const warmupTimer = setTimeout(() => {
+      try {
+        [MC_WANITA_TNI_AU_BIRU_DATA_URL, MC_WANITA_TNI_AU_LORENG_DATA_URL].forEach((src) => {
+          const img = new Image();
+          img.decoding = 'async';
+          img.src = src;
+          if (typeof img.decode === 'function') {
+            img.decode().catch(() => {});
+          }
+        });
+      } catch {}
+    }, 1800);
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      clearTimeout(warmupTimer);
+    };
   }, []);
 
   const uniform: McUniformType = activeMcAnnouncement?.mcUniform === 'biru' ? 'biru' : 'loreng';
 
   useEffect(() => {
     setImgStage('dataurl');
-  }, [activeMcAnnouncement?.id, uniform]);
+  }, [uniform]);
 
   if (!isSmartMcVisible || !activeMcAnnouncement) return null;
 
@@ -107,8 +124,7 @@ export const SmartMcBanner: React.FC = () => {
 
   const isSmallMobile = viewportWidth < 560;
   const isCompactLayout = viewportWidth < 900;
-  const mcWidthPx = isSmallMobile ? 74 : isCompactLayout ? 130 : isTvMode ? 200 : 172;
-  const flyDurationSec = `${(calculateSmartMcDisplayDurationMs(activeMcAnnouncement) / 1000).toFixed(2)}s`;
+  const mcWidthPx = isSmallMobile ? 74 : isCompactLayout ? 130 : isTvMode ? 196 : 168;
 
   return (
     <aside
@@ -143,8 +159,7 @@ export const SmartMcBanner: React.FC = () => {
       }
     >
       <div
-        key={activeMcAnnouncement.id}
-        className="pantun-fly-pass"
+        className="pantun-hud-enter"
         style={{
           width: '100%',
           display: 'flex',
@@ -152,105 +167,97 @@ export const SmartMcBanner: React.FC = () => {
           alignItems: 'flex-end',
           justifyContent: isTvMode ? 'flex-start' : 'center',
           pointerEvents: 'none',
-          animationDuration: flyDurationSec,
         }}
       >
-        {/* PANEL PANTUN: Hanya memuat teks Sampiran dan Isi Komando dengan font sangat besar & jelas */}
+        {/* PANEL PANTUN RINGAN: Warna solid kontras tinggi tanpa blur/shadow berlapis */}
         <div
-        style={{
-          flex: '1 1 auto',
-          minWidth: 0,
-          pointerEvents: 'auto',
-          backgroundColor: 'rgba(84, 9, 14, 0.96)',
-          background:
-            'linear-gradient(135deg, rgba(118, 15, 22, 0.97) 0%, rgba(74, 8, 13, 0.97) 58%, rgba(48, 4, 8, 0.98) 100%)',
-          border: '2px solid #ef4444',
-          borderRadius: '14px',
-          boxShadow: '0 12px 34px rgba(0, 0, 0, 0.9)',
-          padding: isSmallMobile ? '12px 14px' : isCompactLayout ? '15px 20px' : '16px 34px 16px 26px',
-          color: '#ffffff',
-          boxSizing: 'border-box',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          textAlign: 'center',
-          gap: isSmallMobile ? '7px' : '9px',
-          wordWrap: 'break-word',
-          overflowWrap: 'break-word',
-        }}
-      >
-        {/* Sampiran Pantun */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-          <p
-            style={{
-              margin: 0,
-              fontSize: isSmallMobile
-                ? 'clamp(18px, 4.8vw, 23px)'
-                : isCompactLayout
-                ? 'clamp(23px, 3vw, 30px)'
-                : 'clamp(27px, 2.65vw, 37px)',
-              fontWeight: 800,
-              color: '#ffffff',
-              lineHeight: 1.22,
-              textShadow: '0 2px 6px rgba(0, 0, 0, 0.9)',
-            }}
-          >
-            {sampiran1}
-          </p>
-          <p
-            style={{
-              margin: 0,
-              fontSize: isSmallMobile
-                ? 'clamp(18px, 4.8vw, 23px)'
-                : isCompactLayout
-                ? 'clamp(23px, 3vw, 30px)'
-                : 'clamp(27px, 2.65vw, 37px)',
-              fontWeight: 800,
-              color: '#ffffff',
-              lineHeight: 1.22,
-              textShadow: '0 2px 6px rgba(0, 0, 0, 0.9)',
-            }}
-          >
-            {sampiran2}
-          </p>
-        </div>
+          style={{
+            flex: '1 1 auto',
+            minWidth: 0,
+            pointerEvents: 'auto',
+            backgroundColor: '#54090e',
+            border: '2px solid #ef4444',
+            borderRadius: '12px',
+            padding: isSmallMobile ? '11px 13px' : isCompactLayout ? '14px 18px' : '15px 30px 15px 24px',
+            color: '#ffffff',
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            textAlign: 'center',
+            gap: isSmallMobile ? '6px' : '8px',
+            wordWrap: 'break-word',
+            overflowWrap: 'break-word',
+          }}
+        >
+          {/* Sampiran Pantun */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <p
+              style={{
+                margin: 0,
+                fontSize: isSmallMobile
+                  ? 'clamp(18px, 4.8vw, 23px)'
+                  : isCompactLayout
+                  ? 'clamp(23px, 3vw, 30px)'
+                  : 'clamp(27px, 2.65vw, 37px)',
+                fontWeight: 800,
+                color: '#ffffff',
+                lineHeight: 1.22,
+              }}
+            >
+              {sampiran1}
+            </p>
+            <p
+              style={{
+                margin: 0,
+                fontSize: isSmallMobile
+                  ? 'clamp(18px, 4.8vw, 23px)'
+                  : isCompactLayout
+                  ? 'clamp(23px, 3vw, 30px)'
+                  : 'clamp(27px, 2.65vw, 37px)',
+                fontWeight: 800,
+                color: '#ffffff',
+                lineHeight: 1.22,
+              }}
+            >
+              {sampiran2}
+            </p>
+          </div>
 
-        {/* Isi Komando */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-          <p
-            style={{
-              margin: 0,
-              fontSize: isSmallMobile
-                ? 'clamp(20px, 5.4vw, 26px)'
-                : isCompactLayout
-                ? 'clamp(26px, 3.4vw, 34px)'
-                : 'clamp(30px, 2.95vw, 42px)',
-              fontWeight: 900,
-              color: '#fef08a',
-              lineHeight: 1.2,
-              textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)',
-            }}
-          >
-            {isi1}
-          </p>
-          <p
-            style={{
-              margin: 0,
-              fontSize: isSmallMobile
-                ? 'clamp(20px, 5.4vw, 26px)'
-                : isCompactLayout
-                ? 'clamp(26px, 3.4vw, 34px)'
-                : 'clamp(30px, 2.95vw, 42px)',
-              fontWeight: 900,
-              color: '#ffffff',
-              lineHeight: 1.2,
-              textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)',
-            }}
-          >
-            {isi2}
-          </p>
+          {/* Isi Komando */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <p
+              style={{
+                margin: 0,
+                fontSize: isSmallMobile
+                  ? 'clamp(20px, 5.4vw, 26px)'
+                  : isCompactLayout
+                  ? 'clamp(26px, 3.4vw, 34px)'
+                  : 'clamp(30px, 2.95vw, 42px)',
+                fontWeight: 900,
+                color: '#fef08a',
+                lineHeight: 1.2,
+              }}
+            >
+              {isi1}
+            </p>
+            <p
+              style={{
+                margin: 0,
+                fontSize: isSmallMobile
+                  ? 'clamp(20px, 5.4vw, 26px)'
+                  : isCompactLayout
+                  ? 'clamp(26px, 3.4vw, 34px)'
+                  : 'clamp(30px, 2.95vw, 42px)',
+                fontWeight: 900,
+                color: '#ffffff',
+                lineHeight: 1.2,
+              }}
+            >
+              {isi2}
+            </p>
+          </div>
         </div>
-      </div>
 
       {/* KARAKTER MC WANITA TNI AU DI SISI KANAN PAPAN PANTUN (BERGANTIAN BIRU LANGIT <-> LORENG) */}
       <div
@@ -269,7 +276,6 @@ export const SmartMcBanner: React.FC = () => {
         }}
       >
         <div
-          className={isMcSpeaking ? 'mc-character-speaking' : 'mc-character-float'}
           style={{
             width: '100%',
             display: 'flex',
@@ -279,9 +285,10 @@ export const SmartMcBanner: React.FC = () => {
         >
           {imgStage !== 'svg' ? (
             <img
-              key={`${activeMcAnnouncement.id}-${uniform}-${imgStage}`}
+              key={`${uniform}-${imgStage}`}
               src={imgStage === 'dataurl' ? dataUrlSrc : publicFallbackSrc}
               alt={isBiruUniform ? 'MC Wanita TNI AU Seragam Biru Langit' : 'MC Wanita TNI AU Seragam Loreng'}
+              decoding="async"
               onError={() => {
                 setImgStage((prev) => (prev === 'dataurl' ? 'public' : 'svg'));
               }}
@@ -289,7 +296,6 @@ export const SmartMcBanner: React.FC = () => {
                 width: '100%',
                 height: 'auto',
                 display: 'block',
-                transform: 'translateZ(0)',
                 userSelect: 'none',
               }}
             />
@@ -309,9 +315,8 @@ export const SmartMcBanner: React.FC = () => {
             gap: '5px',
             padding: isSmallMobile ? '2px 6px' : '3px 9px',
             borderRadius: '9999px',
-            backgroundColor: isBiruUniform ? 'rgba(8, 47, 73, 0.96)' : 'rgba(5, 46, 22, 0.96)',
+            backgroundColor: isBiruUniform ? '#082f49' : '#052e16',
             border: isBiruUniform ? '1.5px solid #38bdf8' : '1.5px solid #4ade80',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.85)',
             color: isBiruUniform ? '#e0f2fe' : '#dcfce7',
             fontSize: isSmallMobile ? '7.5px' : isCompactLayout ? '9px' : '10px',
             fontWeight: 900,
@@ -321,12 +326,11 @@ export const SmartMcBanner: React.FC = () => {
           }}
         >
           <span
-            className={isMcSpeaking ? 'mc-hud-pulse-dot' : undefined}
             style={{
               width: isSmallMobile ? '5px' : '7px',
               height: isSmallMobile ? '5px' : '7px',
               borderRadius: '50%',
-              backgroundColor: isBiruUniform ? '#38bdf8' : '#4ade80',
+              backgroundColor: isBiruUniform ? '#38bdf8' : isMcSpeaking ? '#fde047' : '#4ade80',
               flexShrink: 0,
             }}
           />

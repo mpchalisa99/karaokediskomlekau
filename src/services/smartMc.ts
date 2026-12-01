@@ -826,12 +826,12 @@ export function calculateSmartMcDisplayDurationMs(
     .split(/\s+/)
     .filter(Boolean).length;
 
-  // Durasi tampilan visual fly-pass agar pantun super pendek terbaca nyaman (9s - 12s)
-  const charBasedMs = 5500 + charCount * 42;
-  const wordBasedMs = 5500 + wordCount * 300;
+  // Durasi tampilan minimum nyaman agar pantun selesai dibacakan tuntas (10s - 16s)
+  const charBasedMs = 6500 + charCount * 55;
+  const wordBasedMs = 6500 + wordCount * 380;
   const computedMs = Math.max(charBasedMs, wordBasedMs);
 
-  return Math.max(9000, Math.min(12500, Math.round(computedMs)));
+  return Math.max(10000, Math.min(16000, Math.round(computedMs)));
 }
 
 /**
@@ -840,6 +840,11 @@ export function calculateSmartMcDisplayDurationMs(
  */
 export function unlockSmartMcAudio(): void {
   if (typeof window === 'undefined') return;
+  try {
+    if ('speechSynthesis' in window && window.speechSynthesis) {
+      window.speechSynthesis.getVoices();
+    }
+  } catch {}
   try {
     if (!unlockedAudioPoolEl) {
       unlockedAudioPoolEl = new Audio();
@@ -895,8 +900,8 @@ function tryBrowserSpeechFallback(
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'id-ID';
-    utterance.rate = 1.28;
-    utterance.pitch = 1.12;
+    utterance.rate = 1.18;
+    utterance.pitch = 1.1;
     utterance.volume = 1.0;
 
     let voices: SpeechSynthesisVoice[] = [];
@@ -945,7 +950,7 @@ function tryBrowserSpeechFallback(
           onFailed();
         }
       }
-    }, 900);
+    }, 1600);
     return true;
   } catch {
     return false;
@@ -958,6 +963,7 @@ function tryBrowserSpeechFallback(
 export function stopSmartMcSpeech(): void {
   activePlaybackSessionId += 1;
   isPlaybackActive = false;
+  speechQueue.length = 0;
 
   if (fallbackSpeechTimerRef) {
     clearTimeout(fallbackSpeechTimerRef);
@@ -1081,8 +1087,8 @@ export function playSmartMcAudio(
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
   const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
 
-  // Batas aman maksimal 6 detik untuk audio pantun & ducking agar volume lagu tidak pernah tertahan pelan
-  const MAX_MC_AUDIO_MS = 6000;
+  // Batas aman maksimal 24 detik agar pantun dibacakan tuntas sampai selesai tanpa terpotong di tengah kalimat
+  const MAX_MC_AUDIO_MS = 24000;
   fallbackSpeechTimerRef = setTimeout(() => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     const stillSpeaking = Boolean(
@@ -1126,7 +1132,7 @@ export function playSmartMcAudio(
     try {
       // Gunakan instance HTML5 Audio terpisah dan non-blocking untuk setiap pantun
       const audio = new Audio();
-      const targetRate = isTtsOrVoiceMp3 ? 1.28 : 1.0;
+      const targetRate = isTtsOrVoiceMp3 ? 1.2 : 1.0;
       const applyVoiceSpeed = () => {
         try {
           audio.defaultPlaybackRate = targetRate;
@@ -1176,12 +1182,12 @@ export function playSmartMcAudio(
       applyVoiceSpeed();
       activeMcAudioRef = audio;
 
-      // Guard jika sumber audio lambat/stall di jaringan Smart TV: lanjut cepat ke fallback berikutnya
+      // Guard hanya jika sumber audio benar-benar stall (readyState < 2 & belum mulai sama sekali)
       candidateStallTimer = setTimeout(() => {
-        if (!attemptSettled && audio.paused && audio.currentTime === 0) {
+        if (!attemptSettled && audio.readyState < 2 && audio.paused && audio.currentTime === 0) {
           advanceToNext();
         }
-      }, 2200);
+      }, 4200);
 
       const playPromise = audio.play();
       applyVoiceSpeed();
