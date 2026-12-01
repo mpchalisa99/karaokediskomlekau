@@ -403,50 +403,12 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   // Audio Ducking non-blocking: turunkan volume lagu secara cepat & halus ke ~0.40 (range 0.35-0.45),
   // bukan 0/mute, dengan failsafe otomatis <= 6 detik agar volume lagu tidak pernah tertahan pelan.
   const startAudioDucking = useCallback(() => {
-    clearDuckTimers();
-    if (!isDuckingRef.current) {
-      preDuckVolumeRef.current = audioVolumeRef.current;
-      isDuckingRef.current = true;
-    }
-    const baseVol = Math.max(0, Math.min(100, preDuckVolumeRef.current || audioVolumeRef.current || 100));
-    const duckedVol = baseVol > 0 ? Math.max(18, Math.round(baseVol * 0.4)) : 0;
-
-    if (!isMutedRef.current && baseVol > 0) {
-      const midVol = Math.round((baseVol + duckedVol) / 2);
-      applyHardwarePlayerVolume(midVol, false);
-      const rampTimer = setTimeout(() => {
-        if (isDuckingRef.current) {
-          applyHardwarePlayerVolume(duckedVol, isMutedRef.current);
-        }
-      }, 75);
-      duckRampTimersRef.current.push(rampTimer);
-    }
-    setMusicBoostMultiplier(0.4);
-
-    duckFailsafeTimerRef.current = setTimeout(() => {
-      stopAudioDuckingRef.current();
-    }, 6000);
-  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier, clearDuckTimers]);
+    // Nonaktifkan total ducking sesuai permintaan: volume musik tetap normal/stabil
+  }, []);
 
   const stopAudioDucking = useCallback(() => {
-    clearDuckTimers();
-    if (!isDuckingRef.current) return;
-    isDuckingRef.current = false;
-    const restoreVol = Math.max(0, Math.min(100, preDuckVolumeRef.current || audioVolumeRef.current || 100));
-    if (!isMutedRef.current && restoreVol > 0) {
-      const midVol = Math.round(restoreVol * 0.7);
-      applyHardwarePlayerVolume(midVol, false);
-      const restoreTimer = setTimeout(() => {
-        if (!isDuckingRef.current) {
-          applyHardwarePlayerVolume(restoreVol, isMutedRef.current);
-        }
-      }, 75);
-      duckRampTimersRef.current.push(restoreTimer);
-    } else {
-      applyHardwarePlayerVolume(restoreVol, isMutedRef.current);
-    }
-    setMusicBoostMultiplier(1.45);
-  }, [applyHardwarePlayerVolume, setMusicBoostMultiplier, clearDuckTimers]);
+    // Nonaktifkan total ducking
+  }, []);
 
   useEffect(() => {
     stopAudioDuckingRef.current = stopAudioDucking;

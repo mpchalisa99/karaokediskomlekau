@@ -984,11 +984,27 @@ export function stopSmartMcSpeech(): void {
   }
 }
 
+interface SpeechQueueItem {
+  tierOrText: SmartMcTier | string;
+  onStart?: () => void;
+  onEnd?: (usedRealSpeech?: boolean) => void;
+  speechText?: string;
+}
+
+const speechQueue: SpeechQueueItem[] = [];
+
+function processSpeechQueue() {
+  if (isPlaybackActive || speechQueue.length === 0) return;
+  const next = speechQueue.shift();
+  if (next) {
+    playSmartMcAudio(next.tierOrText, next.onStart, next.onEnd, next.speechText);
+  }
+}
+
 /**
  * Memutar suara MC Wanita menggunakan instance HTML5 <audio> (`new Audio(...)`) terpisah & non-blocking
  * sehingga pemutar lagu YouTube tetap berjalan normal secara paralel.
- * Menjamin callback `onEnd` terpanggil saat selesai, error, atau melewati batas maksimal 6 detik
- * agar volume musik (ducking) segera kembali normal dan tidak pernah tertahan pelan.
+ * Antrean tunggal (FIFO queue) memastikan setiap pantun dibacakan tuntas tanpa terpotong.
  */
 export function playSmartMcAudio(
   tierOrText: SmartMcTier | string = 'manual',
@@ -996,8 +1012,9 @@ export function playSmartMcAudio(
   onEnd?: (usedRealSpeech?: boolean) => void,
   speechText?: string
 ): void {
-  // Cegah pantun lain sebelum pantun pertama selesai berbicara
+  // Jika sedang berbicara, antrekan ke belakang agar tuntas tanpa terpotong
   if (isPlaybackActive) {
+    speechQueue.push({ tierOrText, onStart, onEnd, speechText });
     return;
   }
 
@@ -1050,6 +1067,7 @@ export function playSmartMcAudio(
       activeMcAudioRef = null;
     }
     onEnd?.(usedRealSpeech);
+    setTimeout(processSpeechQueue, 50);
   };
 
   if (typeof window === 'undefined') {

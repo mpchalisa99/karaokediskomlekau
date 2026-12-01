@@ -99,6 +99,7 @@ export const Player: React.FC = () => {
           enablejsapi: 1,
           cc_load_policy: 0,
           iv_load_policy: 3,
+          vq: 'medium',
           wmode: 'opaque',
           origin: window.location.origin,
         },
