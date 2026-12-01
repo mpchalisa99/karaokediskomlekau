@@ -1081,8 +1081,8 @@ export function playSmartMcAudio(
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
   const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
 
-  // Batas aman maksimal 6 detik untuk audio pantun & ducking agar volume lagu tidak pernah tertahan pelan
-  const MAX_MC_AUDIO_MS = 6000;
+  // Batas waktu cadangan yang cukup panjang untuk HarmonyOS agar pantun selesai tuntas tanpa terpotong
+  const MAX_MC_AUDIO_MS = Math.max(14000, resolvedText.length * 110 + 8000);
   fallbackSpeechTimerRef = setTimeout(() => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     const stillSpeaking = Boolean(
