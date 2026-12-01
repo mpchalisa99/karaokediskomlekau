@@ -775,7 +775,7 @@ const SILENT_UNLOCK_WAV =
  * Mengecek secara sinkron apakah Smart MC masih sedang membacakan pantun
  */
 export function isSmartMcPlaying(): boolean {
-  return isPlaybackActiveRef;
+  return isPlaybackActive;
 }
 
 /**
@@ -952,48 +952,30 @@ function tryBrowserSpeechFallback(
   }
 }
 
-// Persistent singleton audio element for HarmonyOS / Smart TV stability
-let persistentPantunAudioEl: HTMLAudioElement | null = function getAudio() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const el = document.createElement('audio');
-    el.preload = 'auto';
-    (el as any).playsInline = true;
-    el.setAttribute('playsinline', '');
-    el.setAttribute('webkit-playsinline', '');
-    el.style.display = 'none';
-    document.body.appendChild(el);
-    return el;
-  } catch {
-    return null;
-  }
-}();
-
-let isPlaybackActiveRef = false;
-let currentPlaybackSessionId = 0;
-let activeFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-const speechQueueRef: SpeechQueueItem[] = [];
-
-
-
 /**
  * Menghentikan pemutaran audio Smart MC yang sedang berjalan
  */
 export function stopSmartMcSpeech(): void {
-  currentPlaybackSessionId += 1;
-  isPlaybackActiveRef = false;
-  if (activeFallbackTimer) {
-    clearTimeout(activeFallbackTimer);
-    activeFallbackTimer = null;
+  activePlaybackSessionId += 1;
+  isPlaybackActive = false;
+
+  if (fallbackSpeechTimerRef) {
+    clearTimeout(fallbackSpeechTimerRef);
+    fallbackSpeechTimerRef = null;
   }
-  if (persistentPantunAudioEl) {
+  if (activeMcAudioRef) {
     try {
-      persistentPantunAudioEl.onended = null;
-      persistentPantunAudioEl.onerror = null;
-      persistentPantunAudioEl.onabort = null;
-      persistentPantunAudioEl.pause();
-      persistentPantunAudioEl.currentTime = 0;
-    } catch {}
+      activeMcAudioRef.onended = null;
+      activeMcAudioRef.onerror = null;
+      activeMcAudioRef.onabort = null;
+      activeMcAudioRef.onloadedmetadata = null;
+      activeMcAudioRef.onplaying = null;
+      activeMcAudioRef.pause();
+      activeMcAudioRef.src = '';
+    } catch {
+      // Abaikan error saat menghentikan audio di Tizen OS
+    }
+    activeMcAudioRef = null;
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
@@ -1009,17 +991,20 @@ interface SpeechQueueItem {
   speechText?: string;
 }
 
+const speechQueue: SpeechQueueItem[] = [];
+
 function processSpeechQueue() {
-  if (isPlaybackActiveRef || speechQueueRef.length === 0) return;
-  const next = speechQueueRef.shift();
+  if (isPlaybackActive || speechQueue.length === 0) return;
+  const next = speechQueue.shift();
   if (next) {
     playSmartMcAudio(next.tierOrText, next.onStart, next.onEnd, next.speechText);
   }
 }
 
 /**
- * Memutar suara MC Wanita menggunakan satu elemen <audio> permanen di DOM.
- * Antrean tunggal (FIFO queue) memastikan setiap pantun dibacakan tuntas tanpa terpotong di HarmonyOS.
+ * Memutar suara MC Wanita menggunakan instance HTML5 <audio> (`new Audio(...)`) terpisah & non-blocking
+ * sehingga pemutar lagu YouTube tetap berjalan normal secara paralel.
+ * Antrean tunggal (FIFO queue) memastikan setiap pantun dibacakan tuntas tanpa terpotong.
  */
 export function playSmartMcAudio(
   tierOrText: SmartMcTier | string = 'manual',
@@ -1027,18 +1012,19 @@ export function playSmartMcAudio(
   onEnd?: (usedRealSpeech?: boolean) => void,
   speechText?: string
 ): void {
-  if (isPlaybackActiveRef) {
-    speechQueueRef.push({ tierOrText, onStart, onEnd, speechText });
+  // Jika sedang berbicara, antrekan ke belakang agar tuntas tanpa terpotong
+  if (isPlaybackActive) {
+    speechQueue.push({ tierOrText, onStart, onEnd, speechText });
     return;
   }
 
-  currentPlaybackSessionId += 1;
-  const sessionId = currentPlaybackSessionId;
-  isPlaybackActiveRef = true;
+  activePlaybackSessionId += 1;
+  const sessionId = activePlaybackSessionId;
+  isPlaybackActive = true;
 
-  if (activeFallbackTimer) {
-    clearTimeout(activeFallbackTimer);
-    activeFallbackTimer = null;
+  if (fallbackSpeechTimerRef) {
+    clearTimeout(fallbackSpeechTimerRef);
+    fallbackSpeechTimerRef = null;
   }
 
   const isTier =
@@ -1049,25 +1035,39 @@ export function playSmartMcAudio(
     (!isTier && tierOrText.trim()) ||
     'Vokalis Prajurit Diskomlekau, mari bernyanyi bersama.';
 
-  let settled = false;
+  let hasCompleted = false;
+  let candidateStallTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearCandidateStallTimer = () => {
+    if (candidateStallTimer) {
+      clearTimeout(candidateStallTimer);
+      candidateStallTimer = null;
+    }
+  };
 
   const finishOnce = (usedRealSpeech = false) => {
-    if (settled || sessionId !== currentPlaybackSessionId) return;
-    settled = true;
-    isPlaybackActiveRef = false;
-    if (activeFallbackTimer) {
-      clearTimeout(activeFallbackTimer);
-      activeFallbackTimer = null;
+    if (hasCompleted || sessionId !== activePlaybackSessionId) return;
+    hasCompleted = true;
+    isPlaybackActive = false;
+    clearCandidateStallTimer();
+    if (fallbackSpeechTimerRef) {
+      clearTimeout(fallbackSpeechTimerRef);
+      fallbackSpeechTimerRef = null;
     }
-    if (persistentPantunAudioEl) {
+    if (activeMcAudioRef) {
       try {
-        persistentPantunAudioEl.onended = null;
-        persistentPantunAudioEl.onerror = null;
-        persistentPantunAudioEl.onabort = null;
+        activeMcAudioRef.onended = null;
+        activeMcAudioRef.onerror = null;
+        activeMcAudioRef.onabort = null;
+        activeMcAudioRef.onloadedmetadata = null;
+        activeMcAudioRef.onplaying = null;
+        activeMcAudioRef.pause();
+        activeMcAudioRef.src = '';
       } catch {}
+      activeMcAudioRef = null;
     }
     onEnd?.(usedRealSpeech);
-    setTimeout(processSpeechQueue, 100);
+    setTimeout(processSpeechQueue, 50);
   };
 
   if (typeof window === 'undefined') {
@@ -1081,80 +1081,123 @@ export function playSmartMcAudio(
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
   const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
 
-  // Batas waktu cadangan 22 detik untuk HarmonyOS agar audio MP3 utuh selesai tuntas tanpa terpotong
-  const HARMONY_FALLBACK_MS = 22000;
-  activeFallbackTimer = setTimeout(() => {
-    if (!settled && sessionId === currentPlaybackSessionId) {
-      finishOnce(false);
+  // Batas aman maksimal 6 detik untuk audio pantun & ducking agar volume lagu tidak pernah tertahan pelan
+  const MAX_MC_AUDIO_MS = 6000;
+  fallbackSpeechTimerRef = setTimeout(() => {
+    if (hasCompleted || sessionId !== activePlaybackSessionId) return;
+    const stillSpeaking = Boolean(
+      (activeMcAudioRef && !activeMcAudioRef.paused && !activeMcAudioRef.ended) || isBrowserSpeechSpeaking()
+    );
+    finishOnce(stillSpeaking);
+  }, MAX_MC_AUDIO_MS);
+
+  let speechAttempted = false;
+
+  const tryPlayCandidate = (index: number) => {
+    if (hasCompleted || sessionId !== activePlaybackSessionId) return;
+    clearCandidateStallTimer();
+
+    // Jika /api/tts gagal, coba Web Speech API (bahasa Indonesia) terlebih dahulu sebelum jingle MP3
+    if (index === 1 && !speechAttempted) {
+      speechAttempted = true;
+      const startedSpeech = tryBrowserSpeechFallback(
+        resolvedText,
+        sessionId,
+        () => finishOnce(true),
+        () => tryPlayCandidate(1)
+      );
+      if (startedSpeech) {
+        return;
+      }
     }
-  }, HARMONY_FALLBACK_MS);
 
-  if (!persistentPantunAudioEl) {
-    try {
-      const el = document.createElement('audio');
-      el.preload = 'auto';
-      (el as any).playsInline = true;
-      el.setAttribute('playsinline', '');
-      el.style.display = 'none';
-      document.body.appendChild(el);
-      persistentPantunAudioEl = el;
-    } catch {}
-  }
-
-  const audioEl = persistentPantunAudioEl;
-  if (!audioEl) {
-    try {
-      audioFx.playSmartMc(resolvedTier);
-    } catch {}
-    setTimeout(() => finishOnce(false), 1200);
-    return;
-  }
-
-  let candidateIdx = 0;
-
-  const tryNextSource = () => {
-    if (settled || sessionId !== currentPlaybackSessionId) return;
-    if (candidateIdx >= candidateFiles.length) {
+    if (index >= candidateFiles.length) {
       try {
         audioFx.playSmartMc(resolvedTier);
       } catch {}
-      setTimeout(() => finishOnce(false), 1500);
+      setTimeout(() => finishOnce(false), 1200);
       return;
     }
 
-    const src = candidateFiles[candidateIdx++];
-    const isTtsOrVoice = src.includes('/api/tts') || src.includes('/sounds/mc-');
+    const src = candidateFiles[index];
+    const isTtsOrVoiceMp3 = index === 0 || src.includes('/sounds/mc-');
+    let attemptSettled = false;
 
     try {
-      audioEl.pause();
-      audioEl.currentTime = 0;
-      audioEl.src = src;
-      audioEl.volume = 1.0;
-
-      audioEl.onended = () => {
-        if (settled || sessionId !== currentPlaybackSessionId) return;
-        settled = true;
-        finishOnce(isTtsOrVoice);
-      };
-      audioEl.onerror = () => {
-        tryNextSource();
-      };
-      audioEl.onabort = () => {
-        tryNextSource();
+      // Gunakan instance HTML5 Audio terpisah dan non-blocking untuk setiap pantun
+      const audio = new Audio();
+      const targetRate = isTtsOrVoiceMp3 ? 1.28 : 1.0;
+      const applyVoiceSpeed = () => {
+        try {
+          audio.defaultPlaybackRate = targetRate;
+          audio.playbackRate = targetRate;
+          if ('preservesPitch' in audio) (audio as any).preservesPitch = true;
+          if ('mozPreservesPitch' in audio) (audio as any).mozPreservesPitch = true;
+          if ('webkitPreservesPitch' in audio) (audio as any).webkitPreservesPitch = true;
+        } catch {}
       };
 
-      const p = audioEl.play();
-      if (p && typeof p.then === 'function') {
-        p.catch(() => {
-          tryNextSource();
-        });
+      const advanceToNext = () => {
+        if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
+        attemptSettled = true;
+        clearCandidateStallTimer();
+        try {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.onabort = null;
+          audio.onloadedmetadata = null;
+          audio.onplaying = null;
+          audio.pause();
+          audio.src = '';
+        } catch {}
+        if (activeMcAudioRef === audio) {
+          activeMcAudioRef = null;
+        }
+        tryPlayCandidate(index + 1);
+      };
+
+      audio.onloadedmetadata = applyVoiceSpeed;
+      audio.onplaying = () => {
+        clearCandidateStallTimer();
+        applyVoiceSpeed();
+      };
+      audio.onended = () => {
+        if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
+        attemptSettled = true;
+        clearCandidateStallTimer();
+        finishOnce(isTtsOrVoiceMp3);
+      };
+      audio.onerror = advanceToNext;
+      audio.onabort = advanceToNext;
+
+      audio.preload = 'auto';
+      audio.volume = 1.0;
+      audio.src = src;
+      applyVoiceSpeed();
+      activeMcAudioRef = audio;
+
+      // Guard jika sumber audio lambat/stall di jaringan Smart TV: lanjut cepat ke fallback berikutnya
+      candidateStallTimer = setTimeout(() => {
+        if (!attemptSettled && audio.paused && audio.currentTime === 0) {
+          advanceToNext();
+        }
+      }, 2200);
+
+      const playPromise = audio.play();
+      applyVoiceSpeed();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(applyVoiceSpeed).catch(advanceToNext);
       }
     } catch {
-      tryNextSource();
+      if (!attemptSettled) {
+        attemptSettled = true;
+        clearCandidateStallTimer();
+        tryPlayCandidate(index + 1);
+      }
     }
   };
 
-  tryNextSource();
+  tryPlayCandidate(0);
 }
 
 /**
