@@ -296,7 +296,10 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     return window.innerWidth < 768;
   });
 
+  const isCompactModeRef = useRef<boolean>(isCompactMode);
+
   const setIsCompactMode = useCallback((compact: boolean) => {
+    isCompactModeRef.current = compact;
     setIsCompactModeState(compact);
     try {
       localStorage.setItem(STORAGE_KEYS.DISPLAY_MODE, compact ? 'compact' : 'full');
@@ -2378,6 +2381,14 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     broadcastMcStatus(false);
   }, [broadcastMcStatus]);
 
+  // Nonaktifkan dan hentikan pantun secara otomatis saat berada di Mode Compact
+  useEffect(() => {
+    isCompactModeRef.current = isCompactMode;
+    if (isCompactMode) {
+      clearSmartMcImmediately();
+    }
+  }, [isCompactMode, clearSmartMcImmediately]);
+
   // Play Song Immediately
   const playSongNow = useCallback(
     (song: Song, singerName?: string) => {
@@ -2850,6 +2861,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   }, [isPlaying, currentSong?.id]);
 
   const replaySmartMcSpeech = useCallback(() => {
+    if (isCompactModeRef.current) return;
     const currentAnn = getSmartMcSnapshot().activeMcAnnouncement;
     if (!currentAnn) return;
     // Cegah pantun/suara MC baru memotong pantun yang masih aktif berbicara
@@ -2945,6 +2957,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       nextSongTitle?: string;
       onSpeechEnd?: (usedRealSpeech?: boolean) => void;
     }) => {
+      // Nonaktifkan total pantun saat berada dalam Mode Compact
+      if (isCompactModeRef.current) {
+        return;
+      }
+
       const isManualTrigger = Boolean(options?.isManual || options?.announcement?.isManual);
       const isSongStartTrigger = Boolean(options?.isSongStart);
 

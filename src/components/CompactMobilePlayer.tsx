@@ -27,7 +27,6 @@ import {
 import { useKaraoke } from '../context/KaraokeContext';
 import { Song, SavedPlaylist } from '../types/karaoke';
 import { CATEGORY_PRESETS } from '../services/youtube';
-import { useSmartMcViewState } from '../services/smartMcStore';
 import {
   loadSavedPlaylists,
   createSavedPlaylist,
@@ -374,45 +373,6 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     prev.audioVolume === next.audioVolume &&
     prev.isMuted === next.isMuted
 );
-
-/**
- * Notifikasi Pantun MC tipis 1 baris yang tidak menutupi pemutar video maupun layar HP.
- * Terisolasi penuh di komponen terpisah agar state pantun tidak me-render ulang pemutar.
- */
-const CompactSmartMcToast: React.FC = () => {
-  const { activeMcAnnouncement, isSmartMcVisible } = useSmartMcViewState();
-  const { dismissSmartMc } = useKaraoke();
-
-  if (!isSmartMcVisible || !activeMcAnnouncement) return null;
-
-  const lineText =
-    (activeMcAnnouncement.isi && activeMcAnnouncement.isi.filter(Boolean).join(' · ')) ||
-    activeMcAnnouncement.pantunLines?.slice(2, 4).filter(Boolean).join(' · ') ||
-    activeMcAnnouncement.commentary;
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed bottom-[68px] left-3 right-3 z-30 mx-auto max-w-xl"
-    >
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0c1c3a]/95 px-3 py-2 text-xs text-slate-100 shadow-lg backdrop-blur-md">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="text-amber-300 font-bold shrink-0">Pantun MC:</span>
-          <span className="truncate text-slate-100">{lineText}</span>
-        </div>
-        <button
-          type="button"
-          onClick={dismissSmartMc}
-          aria-label="Tutup notifikasi pantun"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-};
 
 interface CompactSongThumbnailProps {
   src: string;
@@ -1446,9 +1406,6 @@ export const CompactMobilePlayer: React.FC = () => {
           </section>
         )}
       </main>
-
-      {/* Thin Non-Blocking Smart MC Toast */}
-      <CompactSmartMcToast />
 
       {/* Bottom Sheet: Simpan ke Playlist */}
       {playlistSheetSongs && playlistSheetSongs.length > 0 && (
