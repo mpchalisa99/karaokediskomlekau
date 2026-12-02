@@ -11,22 +11,65 @@ import { QueueSidebar } from './components/QueueSidebar';
 import { SongScoreModal } from './components/SongScoreModal';
 import { SmartMcBanner } from './components/SmartMcBanner';
 import { TVStageMode } from './components/TVStageMode';
+import { CompactMobilePlayer } from './components/CompactMobilePlayer';
 import { MobileClientView } from './components/MobileClientView';
 import { RemoteNotificationsToast } from './components/RemoteNotificationsToast';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 function MasterKaraokeApp() {
-  const { isTvMode } = useKaraoke();
+  const { isTvMode, isCompactMode, setIsCompactMode } = useKaraoke();
+  const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [dismissCompactHint, setDismissCompactHint] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => setIsSmallScreen(window.innerWidth < 768);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // If TV Mode is active, render TVStageMode ONLY so Player is completely unmounted and cannot duplicate audio!
   if (isTvMode) {
     return <TVStageMode standalone={false} />;
   }
 
+  // If Mode Compact (HP / Modern Player) is active, render CompactMobilePlayer ONLY!
+  if (isCompactMode) {
+    return <CompactMobilePlayer />;
+  }
+
   return (
     <div className="min-h-screen bg-[#060e20] text-slate-100 flex flex-col font-sans">
       {/* Navigation Header */}
       <Header />
+
+      {/* Saran Banner Otomatis saat dibuka di layar kecil/HP (< 768px) */}
+      {isSmallScreen && !dismissCompactHint && (
+        <div className="bg-[#0b1f44] border-b border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2">
+          <p className="text-xs text-slate-200 leading-snug">
+            Layar HP terdeteksi · Gunakan <strong className="text-amber-300">Mode Compact</strong> agar pas di layar vertikal.
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCompactMode(true)}
+              className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 whitespace-nowrap"
+            >
+              Mode Compact
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissCompactHint(true)}
+              aria-label="Tutup saran Mode Compact"
+              className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Application Container with Persistent Side-by-Side Queue */}
       <div className="flex-1 flex flex-col md:flex-row max-w-[1700px] w-full mx-auto">

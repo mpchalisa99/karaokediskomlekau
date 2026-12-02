@@ -24,6 +24,8 @@ export const Header: React.FC = () => {
     remoteConnectedDevices,
     isTvMode,
     setIsTvMode,
+    isCompactMode,
+    setIsCompactMode,
     isQueueOpenMobile,
     setIsQueueOpenMobile,
     defaultSingerName,
@@ -228,11 +230,48 @@ export const Header: React.FC = () => {
           {/* PWA Install Button (HP Android, iOS, Smart TV) */}
           <PWAInstallButton variant="header" />
 
-          {/* Single, Intuitive TV Stage Mode Toggle */}
-          <div className="flex items-center gap-0.5">
+          {/* Switcher Mode Tampilan: Mode TV (Full) vs Mode Compact (HP) */}
+          <div className="flex items-center gap-1">
+            <div
+              role="group"
+              aria-label="Pengalih Mode Tampilan"
+              className="flex items-center rounded-xl border border-sky-800/80 bg-[#061229] p-0.5 shadow"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCompactMode(false);
+                  setIsTvMode(false);
+                }}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition whitespace-nowrap ${
+                  !isCompactMode && !isTvMode
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+                title="Mode TV / Cockpit Lengkap"
+              >
+                <Tv className="h-3.5 w-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Mode Full</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCompactMode(true)}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition whitespace-nowrap ${
+                  isCompactMode
+                    ? 'bg-amber-400 text-slate-950 shadow-sm'
+                    : 'text-amber-300 hover:bg-amber-400/15'
+                }`}
+                title="Beralih ke Mode Compact (Layar HP Vertikal & Playlist)"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span className="sm:hidden">Compact</span>
+                <span className="hidden sm:inline">Mode Compact</span>
+              </button>
+            </div>
+
             <button
               onClick={() => setIsTvMode(!isTvMode)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition shadow ${
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition shadow whitespace-nowrap ${
                 isTvMode
                   ? 'border-sky-400 bg-sky-600 text-white shadow-sky-600/30'
                   : 'border-sky-800/80 bg-[#0a1a3a] text-slate-200 hover:border-sky-400 hover:bg-sky-900/40'
@@ -240,7 +279,7 @@ export const Header: React.FC = () => {
               title="Tampilkan Layar Panggung TV Penuh (Tekan ESC untuk kembali)"
             >
               <Tv className="h-3.5 w-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Layar TV</span>
+              <span className="hidden md:inline">Layar TV</span>
             </button>
             <button
               onClick={() => toggleFullScreen()}

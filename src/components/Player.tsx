@@ -100,6 +100,21 @@ export const Player: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (internalPlayerRef.current) {
+        try {
+          if (playerRef.current === internalPlayerRef.current) {
+            playerRef.current = null;
+          }
+          internalPlayerRef.current.destroy?.();
+        } catch {}
+        internalPlayerRef.current = null;
+        loadedVideoIdRef.current = null;
+      }
+    };
+  }, [playerRef]);
+
   // Initialize YT.Player
   const initPlayer = useCallback(() => {
     if (!window.YT || !window.YT.Player || internalPlayerRef.current || !currentSong?.id) return;

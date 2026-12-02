@@ -92,6 +92,9 @@ interface KaraokeContextType {
   notifyPlaybackTime: (currentTime: number, totalDuration?: number) => void;
   isTvMode: boolean;
   setIsTvMode: (tvMode: boolean) => void;
+  isCompactMode: boolean;
+  setIsCompactMode: (compact: boolean) => void;
+  playPlaylist: (songs: Song[], replaceExistingQueue?: boolean) => void;
   defaultSingerName: string;
   setDefaultSingerName: (name: string) => void;
 
@@ -172,6 +175,7 @@ const STORAGE_KEYS = {
   CURRENT: 'karaoke_current_song_v1',
   SINGER: 'karaoke_default_singer_v1',
   ROOM_ID: 'karaoke_room_id_v1',
+  DISPLAY_MODE: 'diskomlekau_display_mode_v1',
 };
 
 export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvMode?: boolean }> = ({
@@ -278,6 +282,29 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     if (urlParams.get('mode') === 'tv' || urlParams.get('tv') === '1') return true;
     return isSmartTvDevice();
   });
+  const [isCompactMode, setIsCompactModeState] = useState<boolean>(() => {
+    if (initialIsTvMode || typeof window === 'undefined') return false;
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('mode') === 'tv' || urlParams.get('tv') === '1') return false;
+    if (urlParams.get('mode') === 'compact' || urlParams.get('compact') === '1') return true;
+    if (isSmartTvDevice()) return false;
+    try {
+      const savedMode = localStorage.getItem(STORAGE_KEYS.DISPLAY_MODE);
+      if (savedMode === 'compact') return true;
+      if (savedMode === 'full') return false;
+    } catch {}
+    return window.innerWidth < 768;
+  });
+
+  const setIsCompactMode = useCallback((compact: boolean) => {
+    setIsCompactModeState(compact);
+    try {
+      localStorage.setItem(STORAGE_KEYS.DISPLAY_MODE, compact ? 'compact' : 'full');
+    } catch {}
+    if (compact) {
+      setIsTvMode(false);
+    }
+  }, []);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
     typeof navigator !== 'undefined' && navigator.onLine === false ? 'disconnected' : 'reconnecting'
   );
@@ -2431,6 +2458,39 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     [currentSong, broadcastMessage, roomId, defaultSingerName, playerRef, isMuted, audioVolume, setTrackedCurrentSinger]
   );
 
+  // Putar seluruh isi playlist sekaligus (lagu pertama langsung diputar, sisanya masuk antrean terurut)
+  const playPlaylist = useCallback(
+    (songs: Song[], replaceExistingQueue = true) => {
+      if (!Array.isArray(songs) || songs.length === 0) return;
+      const [firstSong, ...restSongs] = songs;
+      const sName = defaultSingerName || 'Vokalis Bintang';
+
+      playSongNow(firstSong, sName);
+
+      const baseTime = Date.now();
+      const playlistQueueItems: QueueItem[] = restSongs.map((song, idx) => {
+        const qId = `plq-${baseTime}-${idx}-${song.id}`;
+        markSyncIdProcessed(qId);
+        return {
+          queueId: qId,
+          song,
+          singerName: sName,
+          addedAt: baseTime + idx,
+          priority: false,
+        };
+      });
+
+      setQueue((prev) => {
+        const nextQueue = replaceExistingQueue
+          ? playlistQueueItems
+          : [...prev, ...playlistQueueItems];
+        broadcastMessage('SYNC_QUEUE', { queue: nextQueue });
+        return nextQueue;
+      });
+    },
+    [defaultSingerName, playSongNow, markSyncIdProcessed, broadcastMessage]
+  );
+
   // Guard against rapid multi-click or simultaneous video events skipping twice
   const lastSkipTimestampRef = useRef<number>(0);
 
@@ -3882,6 +3942,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         currentScoreData,
         isTvMode,
         setIsTvMode,
+        isCompactMode,
+        setIsCompactMode,
+        playPlaylist,
         defaultSingerName,
         setDefaultSingerName,
         juryVotes,

@@ -16,6 +16,14 @@ export interface QueueItem {
   priority?: boolean;
 }
 
+export interface SavedPlaylist {
+  id: string;
+  name: string;
+  songs: Song[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type SuffixFilter = 'karaoke' | 'no vocal' | 'instrumental' | 'none';
 
 export interface CategoryPreset {
