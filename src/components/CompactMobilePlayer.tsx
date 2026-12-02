@@ -27,7 +27,7 @@ import {
   Palette,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
-import { Song, SavedPlaylist } from '../types/karaoke';
+import { Song, SavedPlaylist, CompactTheme, THEMES } from '../types/karaoke';
 import { CATEGORY_PRESETS } from '../services/youtube';
 import {
   loadSavedPlaylists,
@@ -513,18 +513,16 @@ export const CompactMobilePlayer: React.FC = () => {
     roomId,
     setIsCompactMode,
     setIsTvMode,
+    appTheme,
+    setAppTheme,
   } = useKaraoke();
 
-  const [compactTheme, setCompactTheme] = useState<CompactTheme>(() => {
-    return (localStorage.getItem('diskomlekau_compact_theme_v1') as CompactTheme) || 'militer';
-  });
   const [showThemePicker, setShowThemePicker] = useState<boolean>(false);
 
-  const theme = THEMES[compactTheme] || THEMES.militer;
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const handleThemeChange = (newTheme: CompactTheme) => {
-    setCompactTheme(newTheme);
-    localStorage.setItem('diskomlekau_compact_theme_v1', newTheme);
+    setAppTheme(newTheme);
     setShowThemePicker(false);
   };
 
@@ -806,7 +804,7 @@ export const CompactMobilePlayer: React.FC = () => {
               >
                 {(Object.keys(THEMES) as CompactTheme[]).map((tKey) => {
                   const t = THEMES[tKey];
-                  const isSelected = compactTheme === tKey;
+                  const isSelected = appTheme === tKey;
                   return (
                     <button
                       key={tKey}

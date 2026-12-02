@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Song, QueueItem, SuffixFilter, WebSocketMessage, RemoteClientInfo, RemoteNotification, SongScoreData, ScreenReaction, SoundFxType, JuryVote, JuryScoreSummary, getScoreQuote, SmartMcAnnouncement, SmartMcTier, McUniformType, ConnectionStatus } from '../types/karaoke';
+import { Song, QueueItem, SuffixFilter, WebSocketMessage, RemoteClientInfo, RemoteNotification, SongScoreData, ScreenReaction, SoundFxType, JuryVote, JuryScoreSummary, getScoreQuote, SmartMcAnnouncement, SmartMcTier, McUniformType, ConnectionStatus, CompactTheme, THEMES } from '../types/karaoke';
 import {
   searchKaraokeSongs,
   CURATED_LIBRARY,
@@ -94,6 +94,8 @@ interface KaraokeContextType {
   setIsTvMode: (tvMode: boolean) => void;
   isCompactMode: boolean;
   setIsCompactMode: (compact: boolean) => void;
+  appTheme: CompactTheme;
+  setAppTheme: (theme: CompactTheme) => void;
   playPlaylist: (songs: Song[], replaceExistingQueue?: boolean) => void;
   defaultSingerName: string;
   setDefaultSingerName: (name: string) => void;
@@ -307,6 +309,21 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     if (compact) {
       setIsTvMode(false);
     }
+  }, []);
+
+  const [appTheme, setAppThemeState] = useState<CompactTheme>(() => {
+    try {
+      const saved = localStorage.getItem('diskomlekau_app_theme_v1') as CompactTheme;
+      if (saved && THEMES[saved]) return saved;
+    } catch {}
+    return 'militer';
+  });
+
+  const setAppTheme = useCallback((theme: CompactTheme) => {
+    setAppThemeState(theme);
+    try {
+      localStorage.setItem('diskomlekau_app_theme_v1', theme);
+    } catch {}
   }, []);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
     typeof navigator !== 'undefined' && navigator.onLine === false ? 'disconnected' : 'reconnecting'
@@ -3988,6 +4005,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         setIsTvMode,
         isCompactMode,
         setIsCompactMode,
+        appTheme,
+        setAppTheme,
         playPlaylist,
         defaultSingerName,
         setDefaultSingerName,

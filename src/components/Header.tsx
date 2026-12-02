@@ -13,10 +13,13 @@ import {
   Sparkles,
   ExternalLink,
   Maximize2,
+  Palette,
+  Check,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
 import { PWAInstallButton } from './PWAInstallButton';
 import { toggleFullScreen } from '../utils/fullscreen';
+import { CompactTheme, THEMES } from '../types/karaoke';
 
 export const Header: React.FC = () => {
   const {
@@ -32,10 +35,15 @@ export const Header: React.FC = () => {
     setDefaultSingerName,
     roomId,
     connectionStatus,
+    appTheme,
+    setAppTheme,
   } = useKaraoke();
 
   const [isEditingSinger, setIsEditingSinger] = useState(false);
   const [singerInput, setSingerInput] = useState(defaultSingerName);
+  const [showThemeDropdown, setShowThemeDropdown] = useState(false);
+
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const handleSingerSave = () => {
     if (singerInput.trim()) {
@@ -45,7 +53,7 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-sky-900/60 bg-[#07132c]/95 backdrop-blur-md px-3 sm:px-5 py-2.5 shadow-xl shadow-sky-950/40">
+    <header className={`sticky top-0 z-30 border-b ${theme.border} ${theme.surfaceHeader} backdrop-blur-md px-3 sm:px-5 py-2.5 shadow-xl`}>
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
         {/* Brand Logo & Military Slogan */}
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -229,6 +237,48 @@ export const Header: React.FC = () => {
 
           {/* PWA Install Button (HP Android, iOS, Smart TV) */}
           <PWAInstallButton variant="header" />
+
+          {/* Global Theme Selector (Militer, Modern, Klasik) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowThemeDropdown((prev) => !prev)}
+              aria-label="Pilih tema aplikasi"
+              className={`flex h-9 items-center gap-1.5 rounded-xl ${theme.surface} border ${theme.border} px-3 text-xs font-bold ${theme.text} hover:opacity-95 transition`}
+            >
+              <Palette className={`h-4 w-4 ${theme.accent}`} />
+              <span className="capitalize">{theme.name}</span>
+            </button>
+
+            {showThemeDropdown && (
+              <div
+                className={`absolute right-0 top-11 z-50 w-36 rounded-2xl border ${theme.border} ${theme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
+              >
+                {(Object.keys(THEMES) as CompactTheme[]).map((tKey) => {
+                  const t = THEMES[tKey];
+                  const isSelected = appTheme === tKey;
+                  return (
+                    <button
+                      key={tKey}
+                      type="button"
+                      onClick={() => {
+                        setAppTheme(tKey);
+                        setShowThemeDropdown(false);
+                      }}
+                      className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                        isSelected
+                          ? `${theme.accentBg} ${theme.accentText}`
+                          : `hover:bg-white/10 ${theme.text}`
+                      }`}
+                    >
+                      <span>{t.name}</span>
+                      {isSelected && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* Switcher Mode Tampilan: Mode TV (Full) vs Mode Compact (HP) */}
           <div className="flex items-center gap-1">

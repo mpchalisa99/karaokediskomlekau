@@ -242,3 +242,74 @@ export interface WebSocketMessage {
   senderName?: string;
   timestamp: number;
 }
+
+export type CompactTheme = 'militer' | 'modern' | 'klasik';
+
+export const THEMES: Record<
+  CompactTheme,
+  {
+    name: string;
+    bg: string;
+    surface: string;
+    surfaceHeader: string;
+    border: string;
+    accent: string;
+    accentBg: string;
+    accentText: string;
+    primaryBtn: string;
+    subText: string;
+    text: string;
+    cardBg: string;
+    inputBg: string;
+    headerBg: string;
+  }
+> = {
+  militer: {
+    name: 'Militer',
+    bg: 'bg-[#1E241E]',
+    surface: 'bg-[#313930]',
+    surfaceHeader: 'bg-[#242B23]',
+    border: 'border-[#4A5448]',
+    accent: 'text-[#E5A95C]',
+    accentBg: 'bg-[#E5A95C]',
+    accentText: 'text-[#181C17]',
+    primaryBtn: 'bg-[#E5A95C] hover:bg-[#D49B4B] text-[#181C17]',
+    subText: 'text-[#B5BEB2]',
+    text: 'text-[#F4F5F0]',
+    cardBg: 'bg-[#313930]',
+    inputBg: 'bg-[#1E241E]',
+    headerBg: 'bg-[#242B23]',
+  },
+  modern: {
+    name: 'Modern',
+    bg: 'bg-[#0F172A]',
+    surface: 'bg-[#1E293B]',
+    surfaceHeader: 'bg-[#111827]',
+    border: 'border-[#334155]',
+    accent: 'text-[#38BDF8]',
+    accentBg: 'bg-[#38BDF8]',
+    accentText: 'text-[#0F172A]',
+    primaryBtn: 'bg-gradient-to-r from-[#38BDF8] to-[#818CF8] hover:opacity-90 text-[#0F172A]',
+    subText: 'text-[#94A3B8]',
+    text: 'text-[#F8FAFC]',
+    cardBg: 'bg-[#1E293B]',
+    inputBg: 'bg-[#0B0F19]',
+    headerBg: 'bg-[#111827]',
+  },
+  klasik: {
+    name: 'Klasik',
+    bg: 'bg-[#181512]',
+    surface: 'bg-[#26211D]',
+    surfaceHeader: 'bg-[#1F1B18]',
+    border: 'border-[#443831]',
+    accent: 'text-[#F59E0B]',
+    accentBg: 'bg-[#F59E0B]',
+    accentText: 'text-[#181512]',
+    primaryBtn: 'bg-[#F59E0B] hover:bg-[#D97706] text-[#181512]',
+    subText: 'text-[#A89F91]',
+    text: 'text-[#FAF5FF]',
+    cardBg: 'bg-[#26211D]',
+    inputBg: 'bg-[#181512]',
+    headerBg: 'bg-[#1F1B18]',
+  },
+};
