@@ -20,6 +20,7 @@ import {
 import { MobileSimulatorModal } from './MobileSimulatorModal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useKaraoke } from '../context/KaraokeContext';
+import { THEMES } from '../types/karaoke';
 import {
   fetchServerNetworkInfo,
   getUniversalBarcodeUrl,
@@ -33,7 +34,8 @@ import {
 } from '../services/network';
 
 export const PersistentBarcodeHeader: React.FC = () => {
-  const { roomId, remoteConnectedDevices } = useKaraoke();
+  const { roomId, remoteConnectedDevices, appTheme } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [largeQrDataUrl, setLargeQrDataUrl] = useState<string>('');
   const [isCopied, setIsCopied] = useState<boolean>(false);
@@ -125,9 +127,9 @@ export const PersistentBarcodeHeader: React.FC = () => {
 
   return (
     <>
-      <div className="relative overflow-hidden rounded-2xl border border-sky-500/40 bg-gradient-to-r from-[#071533] via-[#091b40] to-[#07132c] px-3.5 py-3 sm:px-4 sm:py-3 shadow-xl shadow-sky-950/60 hud-corner">
+      <div className={`relative overflow-hidden rounded-2xl border ${theme.border} ${theme.surfaceHeader} px-3.5 py-3 sm:px-4 sm:py-3 shadow-xl hud-corner transition-colors duration-300`}>
         {/* Background Radar Glow */}
-        <div className="absolute -right-8 -bottom-8 h-36 w-36 rounded-full bg-sky-500/10 blur-2xl pointer-events-none" />
+        <div className="absolute -right-8 -bottom-8 h-36 w-36 rounded-full bg-white/5 blur-2xl pointer-events-none" />
 
         {/* Main Barcode & Access Controls Row */}
         <div className="flex flex-col lg:flex-row items-center justify-between gap-3 sm:gap-4">
@@ -136,7 +138,7 @@ export const PersistentBarcodeHeader: React.FC = () => {
             {/* Clickable High-Contrast Scannable QR Code */}
             <div
               onClick={() => setShowZoomModal(true)}
-              className="group relative cursor-pointer rounded-2xl bg-white p-2 shadow-xl shadow-sky-500/20 border-2 border-sky-400 shrink-0 select-none hover:scale-105 transition active:scale-95"
+              className={`group relative cursor-pointer rounded-2xl bg-white p-2 shadow-xl border-2 ${theme.borderAccent} shrink-0 select-none hover:scale-105 transition active:scale-95`}
               title="Klik untuk memperbesar barcode ke ukuran layar penuh"
             >
               {qrDataUrl ? (
@@ -161,8 +163,8 @@ export const PersistentBarcodeHeader: React.FC = () => {
             <div className="space-y-1 min-w-0 flex-1">
               {/* Room Code + Connected Devices */}
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="flex items-center gap-1 rounded-lg bg-sky-950 px-2 py-0.5 text-[11px] font-mono font-bold text-sky-300 border border-sky-600/60 shadow-sm shrink-0">
-                  <Radio className="h-3 w-3 text-sky-400 animate-pulse" />
+                <span className={`flex items-center gap-1 rounded-lg ${theme.surface} px-2 py-0.5 text-[11px] font-mono font-bold ${theme.accent} border ${theme.border} shadow-sm shrink-0`}>
+                  <Radio className={`h-3 w-3 ${theme.accent} animate-pulse`} />
                   ROOM: {roomId}
                 </span>
 
@@ -173,9 +175,9 @@ export const PersistentBarcodeHeader: React.FC = () => {
 
                 <button
                   onClick={() => setShowZoomModal(true)}
-                  className="flex items-center gap-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 px-2 py-0.5 text-[10px] font-semibold text-sky-300 border border-sky-700/60 transition shrink-0"
+                  className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 px-2 py-0.5 text-[10px] font-semibold ${theme.text} border ${theme.border} transition shrink-0`}
                 >
-                  <Maximize2 className="h-3 w-3 text-amber-400" />
+                  <Maximize2 className={`h-3 w-3 ${theme.accent}`} />
                   <span>Perbesar QR</span>
                 </button>
               </div>
@@ -183,7 +185,7 @@ export const PersistentBarcodeHeader: React.FC = () => {
               <h3 className="font-display text-xs sm:text-sm font-bold text-white tracking-wide flex items-center gap-1.5 pt-0.5">
                 <span>Scan Barcode dengan Kamera HP untuk Pilih Lagu</span>
               </h3>
-              <p className="text-[11px] text-sky-300/80 leading-tight">
+              <p className={`text-[11px] ${theme.subText} leading-tight`}>
                 Prajurit dapat langsung scan untuk memilih lagu & kendali jarak jauh tanpa perlu instalasi aplikasi tambahan.
               </p>
 
@@ -202,7 +204,7 @@ export const PersistentBarcodeHeader: React.FC = () => {
           </div>
 
           {/* Right Section: Streamlined Primary Actions */}
-          <div className="flex flex-wrap items-center justify-start lg:justify-end w-full lg:w-auto gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-sky-900/60">
+          <div className={`flex flex-wrap items-center justify-start lg:justify-end w-full lg:w-auto gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 ${theme.border}`}>
             {/* 1. Open Virtual Mobile Remote (Direct On-Screen Simulator) */}
             <button
               onClick={() => setShowSimulator(true)}
@@ -216,7 +218,7 @@ export const PersistentBarcodeHeader: React.FC = () => {
             {/* 2. Copy Link Button */}
             <button
               onClick={handleCopyLink}
-              className="flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-bold text-white transition active:scale-95 shadow-sm border border-sky-400/40"
+              className={`flex items-center justify-center gap-1.5 rounded-xl ${theme.primaryBtn} px-3 py-2 text-xs font-bold transition active:scale-95 shadow-sm border ${theme.borderAccent}`}
               title="Salin Tautan Room untuk Dibagikan ke HP"
             >
               {isCopied ? (
@@ -249,8 +251,8 @@ export const PersistentBarcodeHeader: React.FC = () => {
               onClick={() => setShowSettingsDrawer(!showSettingsDrawer)}
               className={`flex items-center justify-center h-8 w-8 rounded-xl border transition ${
                 showSettingsDrawer
-                  ? 'border-sky-400 bg-sky-600 text-white'
-                  : 'border-sky-800/80 bg-[#061026] text-sky-400 hover:bg-sky-900/50 hover:text-white'
+                  ? `${theme.borderAccent} ${theme.accentBg} ${theme.accentText}`
+                  : `${theme.border} ${theme.inputBg} ${theme.accent} hover:opacity-90`
               }`}
               title="Pengaturan Mode URL / LAN (Lanjutan)"
             >
@@ -261,7 +263,7 @@ export const PersistentBarcodeHeader: React.FC = () => {
 
         {/* Network Mode & Domain Switcher Drawer (Collapsible) */}
         {showSettingsDrawer && (
-          <div className="mt-3.5 pt-3.5 border-t border-sky-900/80 bg-[#040c1e] rounded-xl p-3.5 animate-in fade-in duration-150 space-y-3">
+          <div className={`mt-3.5 pt-3.5 border-t ${theme.border} ${theme.inputBg} rounded-xl p-3.5 animate-in fade-in duration-150 space-y-3`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <Globe2 className="h-4 w-4 text-sky-400" />

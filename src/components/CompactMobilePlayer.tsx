@@ -46,73 +46,6 @@ import {
 
 const SLIDE_LABELS = ['Pemutar', 'Pilih Lagu', 'Antrean', 'Playlist'] as const;
 
-type CompactTheme = 'militer' | 'modern' | 'klasik';
-
-const THEMES: Record<
-  CompactTheme,
-  {
-    name: string;
-    bg: string;
-    surface: string;
-    surfaceHeader: string;
-    border: string;
-    accent: string;
-    accentBg: string;
-    accentText: string;
-    primaryBtn: string;
-    subText: string;
-    text: string;
-    cardBg: string;
-    inputBg: string;
-  }
-> = {
-  militer: {
-    name: 'Militer',
-    bg: 'bg-[#1E241E]',
-    surface: 'bg-[#313930]',
-    surfaceHeader: 'bg-[#242B23]',
-    border: 'border-[#4A5448]',
-    accent: 'text-[#E5A95C]',
-    accentBg: 'bg-[#E5A95C]',
-    accentText: 'text-[#181C17]',
-    primaryBtn: 'bg-[#E5A95C] hover:bg-[#D49B4B] text-[#181C17]',
-    subText: 'text-[#B5BEB2]',
-    text: 'text-[#F4F5F0]',
-    cardBg: 'bg-[#313930]',
-    inputBg: 'bg-[#1E241E]',
-  },
-  modern: {
-    name: 'Modern',
-    bg: 'bg-[#0F172A]',
-    surface: 'bg-[#1E293B]',
-    surfaceHeader: 'bg-[#111827]',
-    border: 'border-[#334155]',
-    accent: 'text-[#38BDF8]',
-    accentBg: 'bg-[#38BDF8]',
-    accentText: 'text-[#0F172A]',
-    primaryBtn: 'bg-gradient-to-r from-[#38BDF8] to-[#818CF8] hover:opacity-90 text-[#0F172A]',
-    subText: 'text-[#94A3B8]',
-    text: 'text-[#F8FAFC]',
-    cardBg: 'bg-[#1E293B]',
-    inputBg: 'bg-[#0B0F19]',
-  },
-  klasik: {
-    name: 'Klasik',
-    bg: 'bg-[#181512]',
-    surface: 'bg-[#26211D]',
-    surfaceHeader: 'bg-[#1F1B18]',
-    border: 'border-[#443831]',
-    accent: 'text-[#F59E0B]',
-    accentBg: 'bg-[#F59E0B]',
-    accentText: 'text-[#181512]',
-    primaryBtn: 'bg-[#F59E0B] hover:bg-[#D97706] text-[#181512]',
-    subText: 'text-[#A89F91]',
-    text: 'text-[#FAF5FF]',
-    cardBg: 'bg-[#26211D]',
-    inputBg: 'bg-[#181512]',
-  },
-};
-
 declare global {
   interface Window {
     YT: any;
@@ -785,22 +718,22 @@ export const CompactMobilePlayer: React.FC = () => {
 
         {/* Kontrol Kanan: Tema Selector & Mode Toggle */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Tombol Pilih Tema (Militer, Modern, Klasik) */}
+          {/* Tombol Pilih Tema (Militer, Modern, Klasik, Merah Putih, Black) */}
           <div className="relative" data-no-swipe="true">
             <button
               type="button"
               onClick={() => setShowThemePicker((prev) => !prev)}
               aria-label="Pilih tema tampilan"
-              className={`flex h-9 items-center gap-1.5 rounded-xl ${theme.surface} border ${theme.border} px-2.5 text-[11px] font-bold ${theme.text} hover:opacity-90 transition`}
+              className={`flex h-9 items-center gap-1.5 rounded-xl ${theme.surface} border ${theme.border} px-2.5 text-[11px] font-bold ${theme.text} hover:opacity-90 transition whitespace-nowrap`}
             >
               <Palette className={`h-3.5 w-3.5 ${theme.accent}`} />
-              <span className="capitalize">{theme.name}</span>
+              <span>{theme.name}</span>
             </button>
 
             {showThemePicker && (
               <div
                 data-no-swipe="true"
-                className={`absolute right-0 top-11 z-50 w-36 rounded-2xl border ${theme.border} ${theme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
+                className={`absolute right-0 top-11 z-50 w-44 rounded-2xl border ${theme.border} ${theme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
               >
                 {(Object.keys(THEMES) as CompactTheme[]).map((tKey) => {
                   const t = THEMES[tKey];
@@ -816,8 +749,21 @@ export const CompactMobilePlayer: React.FC = () => {
                           : `hover:bg-white/10 ${theme.text}`
                       }`}
                     >
-                      <span>{t.name}</span>
-                      {isSelected && <Check className="h-3.5 w-3.5" />}
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full border border-white/40 shrink-0"
+                          style={{
+                            background:
+                              tKey === 'merah_putih'
+                                ? 'linear-gradient(180deg, #DC2626 50%, #FFFFFF 50%)'
+                                : tKey === 'black'
+                                ? '#050505'
+                                : t.hexAccent,
+                          }}
+                        />
+                        {t.name}
+                      </span>
+                      {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   );
                 })}

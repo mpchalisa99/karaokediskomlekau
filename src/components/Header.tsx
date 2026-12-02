@@ -66,14 +66,14 @@ export const Header: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 flex-nowrap whitespace-nowrap min-w-0">
             <div className="flex items-center gap-1 shrink-0">
-              <span className="font-display text-base sm:text-xl lg:text-2xl font-black tracking-tight text-white drop-shadow-[0_0_15px_rgba(56,189,248,0.55)]">
-                DISKOMLEK<span className="text-sky-400">AU</span>
+            <span className="font-display text-base sm:text-xl lg:text-2xl font-black tracking-tight text-white drop-shadow-[0_0_15px_rgba(0,0,0,0.55)]">
+                DISKOMLEK<span className={theme.accent}>AU</span>
               </span>
-              <span className="rounded bg-sky-900/80 px-1 py-0.5 text-[8px] sm:text-[9px] font-black text-sky-200 border border-sky-400/50 tracking-wider shadow-sm">
+              <span className={`rounded ${theme.surface} px-1 py-0.5 text-[8px] sm:text-[9px] font-black ${theme.accent} border ${theme.border} tracking-wider shadow-sm`}>
                 TNI AU
               </span>
             </div>
-            <span className="text-sky-500/40 font-bold shrink-0 hidden sm:inline-block">·</span>
+            <span className={`${theme.subText} opacity-50 font-bold shrink-0 hidden sm:inline-block`}>·</span>
             <span className="font-display text-[11px] sm:text-xs md:text-sm font-black text-amber-300 uppercase tracking-wide drop-shadow-[0_0_8px_rgba(251,191,36,0.6)] bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 bg-clip-text text-transparent whitespace-nowrap shrink-0 hidden sm:inline-block">
               &ldquo;Prajurit Yang Pantang Mundur Walau Suara Hancur&rdquo;
             </span>
@@ -93,16 +93,16 @@ export const Header: React.FC = () => {
           }}
         >
           <div
-            className="w-full h-10 sm:h-11 md:h-12 flex items-center justify-center border-[1.5px] border-sky-400/80 rounded-xl bg-[#082f49] px-2 sm:px-3 shadow-md overflow-hidden"
+            className="w-full h-10 sm:h-11 md:h-12 flex items-center justify-center rounded-xl px-2 sm:px-3 shadow-md overflow-hidden"
             style={{
               width: '100%',
               height: '46px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: '2px solid rgba(56, 189, 248, 0.85)',
+              border: `2px solid ${theme.hexAccent}`,
               borderRadius: '10px',
-              backgroundColor: '#082f49',
+              backgroundColor: theme.hexSurface,
               padding: '2px 8px',
               boxSizing: 'border-box',
               overflow: 'hidden',
@@ -155,8 +155,8 @@ export const Header: React.FC = () => {
         </div>
 
         {/* Singer / Callsign Quick Badge */}
-        <div className="hidden lg:flex items-center gap-2 rounded-xl bg-[#0b1c3e] px-3 py-1.5 border border-sky-800/80 shadow-inner">
-          <Shield className="h-4 w-4 text-sky-400 shrink-0" />
+        <div className={`hidden lg:flex items-center gap-2 rounded-xl ${theme.surface} px-3 py-1.5 border ${theme.border} shadow-inner`}>
+          <Shield className={`h-4 w-4 ${theme.accent} shrink-0`} />
           {isEditingSinger ? (
             <div className="flex items-center gap-1.5">
               <input
@@ -164,12 +164,12 @@ export const Header: React.FC = () => {
                 value={singerInput}
                 onChange={(e) => setSingerInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSingerSave()}
-                className="w-32 rounded bg-[#061026] px-2 py-0.5 text-xs text-white outline-none border border-sky-500 focus:ring-1 focus:ring-sky-400"
+                className={`w-32 rounded ${theme.inputBg} px-2 py-0.5 text-xs text-white outline-none border ${theme.borderAccent}`}
                 autoFocus
               />
               <button
                 onClick={handleSingerSave}
-                className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-500"
+                className={`rounded ${theme.accentBg} ${theme.accentText} px-2 py-0.5 text-[11px] font-semibold`}
               >
                 OK
               </button>
@@ -183,8 +183,8 @@ export const Header: React.FC = () => {
               className="group flex items-center gap-1.5 text-xs text-slate-300 hover:text-white"
               title="Klik untuk mengubah nama penyanyi / callsign prajurit"
             >
-              <span className="text-sky-400/80 font-mono text-[11px]">VOKALIS:</span>
-              <span className="font-bold text-sky-200 group-hover:underline">
+              <span className={`${theme.accent} font-mono text-[11px]`}>VOKALIS:</span>
+              <span className="font-bold text-white group-hover:underline">
                 {defaultSingerName}
               </span>
             </button>
@@ -194,8 +194,8 @@ export const Header: React.FC = () => {
         {/* Primary Controls */}
         <div className="flex items-center gap-2 shrink-0">
           {/* Room, Connection Status & Live HP Connected Badge */}
-          <div className="flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-[#091b3e] px-2.5 py-1 text-xs font-mono shadow-sm">
-            <Smartphone className="h-3.5 w-3.5 text-sky-400" />
+          <div className={`flex items-center gap-1.5 rounded-xl border ${theme.border} ${theme.surface} px-2.5 py-1 text-xs font-mono shadow-sm`}>
+            <Smartphone className={`h-3.5 w-3.5 ${theme.accent}`} />
             <span className="text-amber-300 font-bold">{roomId}</span>
             <span className="text-slate-500">·</span>
             <span
@@ -238,21 +238,21 @@ export const Header: React.FC = () => {
           {/* PWA Install Button (HP Android, iOS, Smart TV) */}
           <PWAInstallButton variant="header" />
 
-          {/* Global Theme Selector (Militer, Modern, Klasik) */}
+          {/* Global Theme Selector (Militer, Modern, Klasik, Merah Putih, Black) */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setShowThemeDropdown((prev) => !prev)}
               aria-label="Pilih tema aplikasi"
-              className={`flex h-9 items-center gap-1.5 rounded-xl ${theme.surface} border ${theme.border} px-3 text-xs font-bold ${theme.text} hover:opacity-95 transition`}
+              className={`flex h-9 items-center gap-1.5 rounded-xl ${theme.surface} border ${theme.border} px-3 text-xs font-bold ${theme.text} hover:opacity-95 transition whitespace-nowrap`}
             >
               <Palette className={`h-4 w-4 ${theme.accent}`} />
-              <span className="capitalize">{theme.name}</span>
+              <span>{theme.name}</span>
             </button>
 
             {showThemeDropdown && (
               <div
-                className={`absolute right-0 top-11 z-50 w-36 rounded-2xl border ${theme.border} ${theme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
+                className={`absolute right-0 top-11 z-50 w-44 rounded-2xl border ${theme.border} ${theme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
               >
                 {(Object.keys(THEMES) as CompactTheme[]).map((tKey) => {
                   const t = THEMES[tKey];
@@ -271,8 +271,21 @@ export const Header: React.FC = () => {
                           : `hover:bg-white/10 ${theme.text}`
                       }`}
                     >
-                      <span>{t.name}</span>
-                      {isSelected && <Check className="h-3.5 w-3.5" />}
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full border border-white/40 shrink-0"
+                          style={{
+                            background:
+                              tKey === 'merah_putih'
+                                ? 'linear-gradient(180deg, #DC2626 50%, #FFFFFF 50%)'
+                                : tKey === 'black'
+                                ? '#050505'
+                                : t.hexAccent,
+                          }}
+                        />
+                        {t.name}
+                      </span>
+                      {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -285,7 +298,7 @@ export const Header: React.FC = () => {
             <div
               role="group"
               aria-label="Pengalih Mode Tampilan"
-              className="flex items-center rounded-xl border border-sky-800/80 bg-[#061229] p-0.5 shadow"
+              className={`flex items-center rounded-xl border ${theme.border} ${theme.pillBg} p-0.5 shadow`}
             >
               <button
                 type="button"
@@ -295,12 +308,12 @@ export const Header: React.FC = () => {
                 }}
                 className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition whitespace-nowrap ${
                   !isCompactMode && !isTvMode
-                    ? 'bg-sky-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white'
+                    ? `${theme.accentBg} ${theme.accentText} shadow-sm`
+                    : `${theme.subText} hover:text-white`
                 }`}
                 title="Mode TV / Cockpit Lengkap"
               >
-                <Tv className="h-3.5 w-3.5 text-amber-300" />
+                <Tv className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Mode Full</span>
               </button>
               <button
@@ -308,8 +321,8 @@ export const Header: React.FC = () => {
                 onClick={() => setIsCompactMode(true)}
                 className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition whitespace-nowrap ${
                   isCompactMode
-                    ? 'bg-amber-400 text-slate-950 shadow-sm'
-                    : 'text-amber-300 hover:bg-amber-400/15'
+                    ? `${theme.accentBg} ${theme.accentText} shadow-sm`
+                    : `${theme.accent} hover:bg-white/10`
                 }`}
                 title="Beralih ke Mode Compact (Layar HP Vertikal & Playlist)"
               >
@@ -323,17 +336,17 @@ export const Header: React.FC = () => {
               onClick={() => setIsTvMode(!isTvMode)}
               className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition shadow whitespace-nowrap ${
                 isTvMode
-                  ? 'border-sky-400 bg-sky-600 text-white shadow-sky-600/30'
-                  : 'border-sky-800/80 bg-[#0a1a3a] text-slate-200 hover:border-sky-400 hover:bg-sky-900/40'
+                  ? `${theme.borderAccent} ${theme.accentBg} ${theme.accentText}`
+                  : `${theme.border} ${theme.surface} ${theme.text} hover:opacity-90`
               }`}
               title="Tampilkan Layar Panggung TV Penuh (Tekan ESC untuk kembali)"
             >
-              <Tv className="h-3.5 w-3.5 text-amber-400" />
+              <Tv className={`h-3.5 w-3.5 ${isTvMode ? '' : theme.accent}`} />
               <span className="hidden md:inline">Layar TV</span>
             </button>
             <button
               onClick={() => toggleFullScreen()}
-              className="flex items-center justify-center h-8 w-8 rounded-xl border border-sky-800/80 bg-[#0a1a3a] text-sky-300 hover:bg-sky-600 hover:text-white transition shadow cursor-pointer"
+              className={`flex items-center justify-center h-8 w-8 rounded-xl border ${theme.border} ${theme.surface} ${theme.accent} hover:opacity-90 transition shadow cursor-pointer`}
               title="Layar Penuh TV / Monitor (F11)"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -342,7 +355,7 @@ export const Header: React.FC = () => {
               href={`/?mode=tv&room=${encodeURIComponent(roomId)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-center h-8 w-8 rounded-xl border border-sky-800/80 bg-[#0a1a3a] text-sky-300 hover:bg-sky-600 hover:text-white transition shadow"
+              className={`flex items-center justify-center h-8 w-8 rounded-xl border ${theme.border} ${theme.surface} ${theme.accent} hover:opacity-90 transition shadow`}
               title="Buka Layar TV di Tab Baru / Monitor Kedua (HDMI / Proyektor)"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -352,7 +365,7 @@ export const Header: React.FC = () => {
           {/* Mobile Queue Toggle Drawer Trigger */}
           <button
             onClick={() => setIsQueueOpenMobile(!isQueueOpenMobile)}
-            className="relative flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-sky-600/30 transition hover:bg-sky-500 lg:hidden"
+            className={`relative flex items-center gap-1.5 rounded-xl ${theme.primaryBtn} px-3 py-1.5 text-xs font-bold shadow-md transition lg:hidden`}
             aria-label="Buka Antrean Lagu"
           >
             <ListMusic className="h-4 w-4" />

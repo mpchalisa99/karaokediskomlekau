@@ -28,6 +28,7 @@ export type PeerAction =
   | 'SHOW_PANTUN'
   | 'SMART_MC_STATUS'
   | 'UPDATE_MIC_LEVEL'
+  | 'THEME_UPDATE'
   | 'PING'
   | 'PONG';
 

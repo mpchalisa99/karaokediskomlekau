@@ -11,7 +11,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
-import { Song } from '../types/karaoke';
+import { Song, THEMES } from '../types/karaoke';
 
 export const SearchResults: React.FC = () => {
   const {
@@ -23,7 +23,9 @@ export const SearchResults: React.FC = () => {
     playSongNow,
     defaultSingerName,
     suffixFilter,
+    appTheme,
   } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const [activeSingerModalSong, setActiveSingerModalSong] = useState<Song | null>(null);
   const [customSinger, setCustomSinger] = useState('');
@@ -48,9 +50,9 @@ export const SearchResults: React.FC = () => {
   return (
     <div className="flex flex-col gap-4">
       {/* Header and Status */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-900/60 pb-2.5">
+      <div className={`flex flex-wrap items-center justify-between gap-2 border-b ${theme.border} pb-2.5`}>
         <div className="flex items-center gap-2">
-          <Music2 className="h-4 w-4 text-sky-400" />
+          <Music2 className={`h-4 w-4 ${theme.accent}`} />
           <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-wide">
             {suffixFilter === 'none' ? 'Daftar Semua Video YouTube' : 'Daftar Lagu Karaoke'} ({searchResults.length})
           </h2>
@@ -61,7 +63,7 @@ export const SearchResults: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className={`flex items-center gap-2 text-xs ${theme.subText}`}>
           {isCuratedFallback ? (
             <span>Koleksi Favorit Siap Putar</span>
           ) : (
@@ -89,20 +91,20 @@ export const SearchResults: React.FC = () => {
           {[1, 2, 3, 4, 5, 6].map((idx) => (
             <div
               key={idx}
-              className="flex flex-col rounded-2xl border border-sky-900/60 bg-[#07132c]/50 p-3 gap-3 animate-pulse"
+              className={`flex flex-col rounded-2xl border ${theme.border} ${theme.surface}/50 p-3 gap-3 animate-pulse`}
             >
-              <div className="aspect-video w-full rounded-xl bg-sky-950/50" />
-              <div className="h-4 w-3/4 rounded bg-sky-950/70" />
-              <div className="h-3 w-1/2 rounded bg-sky-950/70" />
-              <div className="h-9 w-full rounded-xl bg-sky-950/70 mt-2" />
+              <div className="aspect-video w-full rounded-xl bg-black/40" />
+              <div className="h-4 w-3/4 rounded bg-black/40" />
+              <div className="h-3 w-1/2 rounded bg-black/40" />
+              <div className="h-9 w-full rounded-xl bg-black/40 mt-2" />
             </div>
           ))}
         </div>
       ) : searchResults.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-sky-900/60 bg-[#07132c]/50 p-12 text-center">
-          <Radio className="h-12 w-12 text-sky-500/50 mb-3" />
+        <div className={`flex flex-col items-center justify-center rounded-2xl border-2 ${theme.border} ${theme.surface}/50 p-12 text-center`}>
+          <Radio className={`h-12 w-12 ${theme.accent} opacity-50 mb-3`} />
           <h3 className="text-base font-bold text-slate-200">Radar Belum Menemukan Target Lagu</h3>
-          <p className="text-xs text-sky-300/70 max-w-sm mt-1">
+          <p className={`text-xs ${theme.subText} max-w-sm mt-1`}>
             Coba kueri kata kunci lain atau pilih rekomendasi pangkalan: Slow Rock, Roots Reggae, atau Roots Dub.
           </p>
         </div>
@@ -115,7 +117,7 @@ export const SearchResults: React.FC = () => {
               <div
                 key={song.id}
                 onClick={() => playSongNow(song, defaultSingerName)}
-                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border-2 border-sky-900/70 bg-[#07132c]/90 p-3 shadow-lg hover:border-emerald-400 hover:bg-[#0a1c42] transition-all duration-300 cursor-pointer active:scale-[0.99]"
+                className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border-2 ${theme.border} ${theme.surface}/90 p-3 shadow-lg hover:border-emerald-400 transition-all duration-300 cursor-pointer active:scale-[0.99]`}
               >
                 {/* Thumbnail with overlay buttons */}
                 <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#040a18]">
@@ -167,7 +169,7 @@ export const SearchResults: React.FC = () => {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="mt-3 pt-3 border-t border-sky-900/60 flex items-center gap-1.5">
+                <div className={`mt-3 pt-3 border-t ${theme.border} flex items-center gap-1.5`}>
                   {/* Primary Add to Queue button */}
                   <button
                     onClick={(e) => {
@@ -177,7 +179,7 @@ export const SearchResults: React.FC = () => {
                     className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-bold transition-all duration-200 shadow-sm ${
                       isJustAdded
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-sky-600 hover:bg-sky-500 text-white shadow-sky-600/25 border border-sky-400/30'
+                        : `${theme.primaryBtn} border ${theme.borderAccent}`
                     }`}
                   >
                     {isJustAdded ? (
@@ -199,7 +201,7 @@ export const SearchResults: React.FC = () => {
                       e.stopPropagation();
                       handleQuickAdd(song, true);
                     }}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#091838] text-amber-400 hover:bg-amber-950/40 hover:border-amber-400 border border-sky-900/80 transition"
+                    className={`flex h-8 w-8 items-center justify-center rounded-xl ${theme.inputBg} text-amber-400 hover:bg-amber-950/40 hover:border-amber-400 border ${theme.border} transition`}
                     title="Prioritas: Putar Berikutnya"
                   >
                     <Zap className="h-3.5 w-3.5 fill-amber-400" />
@@ -212,7 +214,7 @@ export const SearchResults: React.FC = () => {
                       setActiveSingerModalSong(song);
                       setCustomSinger('');
                     }}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#091838] text-sky-300 hover:bg-sky-900/40 hover:text-white border border-sky-900/80 transition"
+                    className={`flex h-8 w-8 items-center justify-center rounded-xl ${theme.inputBg} ${theme.accent} hover:opacity-80 border ${theme.border} transition`}
                     title="Pilih Prajurit / Callsign Khusus"
                   >
                     <Shield className="h-3.5 w-3.5" />
@@ -227,7 +229,7 @@ export const SearchResults: React.FC = () => {
       {/* Modal: Set Singer / Callsign for Queue */}
       {activeSingerModalSong && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border-2 border-sky-500/40 bg-[#07132c] p-5 shadow-2xl animate-in fade-in zoom-in-95">
+          <div className={`w-full max-w-md rounded-2xl border-2 ${theme.borderAccent} ${theme.surfaceHeader} p-5 shadow-2xl animate-in fade-in zoom-in-95`}>
             <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
               <Shield className="h-4 w-4 text-sky-400" />
               <span>Siapa Prajurit yang Menyanyikan Lagu Ini?</span>

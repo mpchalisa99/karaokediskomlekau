@@ -39,6 +39,7 @@ interface ServerlessRoomState {
   isMuted: boolean;
   musicDelayMs: number;
   juryVotes: any[];
+  theme?: 'militer' | 'modern' | 'klasik' | 'merah_putih' | 'black';
   clients: Record<string, ServerlessClient>;
   pendingCommands: PendingSyncCommand[];
   version: number;
@@ -74,6 +75,7 @@ function getOrCreateServerlessRoom(rawRoomId?: string): ServerlessRoomState {
       isMuted: false,
       musicDelayMs: 70,
       juryVotes: [],
+      theme: 'militer',
       clients: {},
       pendingCommands: [],
       version: 1,
@@ -146,6 +148,7 @@ function serializeRoom(room: ServerlessRoomState) {
     isMuted: room.isMuted,
     musicDelayMs: room.musicDelayMs ?? 70,
     juryVotes: room.juryVotes,
+    theme: room.theme || 'militer',
     clients: activeClients.map((c) => ({ id: c.id, name: c.name, role: c.role })),
     clientCount,
     pendingCommands: room.pendingCommands,
@@ -506,6 +509,16 @@ export default async function handler(req: any, res: any) {
           if (typeof payload?.isSmartMcVisible === 'boolean') room.isSmartMcVisible = payload.isSmartMcVisible;
           if (payload?.activeMcAnnouncement !== undefined) room.activeMcAnnouncement = payload.activeMcAnnouncement;
 
+          if (
+            payload?.theme === 'militer' ||
+            payload?.theme === 'modern' ||
+            payload?.theme === 'klasik' ||
+            payload?.theme === 'merah_putih' ||
+            payload?.theme === 'black'
+          ) {
+            room.theme = payload.theme;
+          }
+
           // Merge Master queue safely while preserving very recent client additions (< 4s) not yet seen by Master
           if (Array.isArray(payload?.queue)) {
             const incomingIds = new Set(payload.queue.map((q: any) => q?.queueId).filter(Boolean));
@@ -515,6 +528,24 @@ export default async function handler(req: any, res: any) {
             room.queue = [...payload.queue, ...recentUnseenClientItems];
           }
           mutated = true;
+          break;
+        }
+
+        case 'THEME_UPDATE': {
+          const newTheme = body.theme || payload?.theme;
+          if (
+            newTheme === 'militer' ||
+            newTheme === 'modern' ||
+            newTheme === 'klasik' ||
+            newTheme === 'merah_putih' ||
+            newTheme === 'black'
+          ) {
+            room.theme = newTheme;
+            if (!payload?.fromMaster) {
+              pushCommand(room, 'THEME_UPDATE', { theme: newTheme }, cleanSinger, commandId);
+            }
+            mutated = true;
+          }
           break;
         }
 

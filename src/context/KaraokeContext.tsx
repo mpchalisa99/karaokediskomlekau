@@ -323,7 +323,56 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     setAppThemeState(theme);
     try {
       localStorage.setItem('diskomlekau_app_theme_v1', theme);
+      if (typeof document !== 'undefined') {
+        document.documentElement.setAttribute('data-theme', theme);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('diskomlekau-theme-change', { detail: theme }));
+      }
     } catch {}
+    broadcastMessageRef.current?.('THEME_UPDATE', { theme });
+    peerConnectionsRef.current.forEach((c) => {
+      if (c.open) {
+        try {
+          c.send({ action: 'THEME_UPDATE' as any, payload: { theme } });
+        } catch {}
+      }
+    });
+    fetch('/api/room-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId, action: 'THEME_UPDATE', theme, payload: { theme } }),
+    }).catch(() => {});
+  }, [roomId]);
+
+  const appThemeRef = useRef<CompactTheme>(appTheme);
+  useEffect(() => {
+    appThemeRef.current = appTheme;
+    try {
+      if (typeof document !== 'undefined') {
+        document.documentElement.setAttribute('data-theme', appTheme);
+      }
+    } catch {}
+  }, [appTheme]);
+
+  useEffect(() => {
+    const handleCustomTheme = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail as CompactTheme;
+      if (detail && THEMES[detail]) {
+        setAppThemeState(detail);
+      }
+    };
+    const handleStorageTheme = (e: StorageEvent) => {
+      if (e.key === 'diskomlekau_app_theme_v1' && e.newValue && THEMES[e.newValue as CompactTheme]) {
+        setAppThemeState(e.newValue as CompactTheme);
+      }
+    };
+    window.addEventListener('diskomlekau-theme-change', handleCustomTheme);
+    window.addEventListener('storage', handleStorageTheme);
+    return () => {
+      window.removeEventListener('diskomlekau-theme-change', handleCustomTheme);
+      window.removeEventListener('storage', handleStorageTheme);
+    };
   }, []);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
     typeof navigator !== 'undefined' && navigator.onLine === false ? 'disconnected' : 'reconnecting'
@@ -362,6 +411,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const replacingSongGuardRef = useRef<{ songId: string; at: number } | null>(null);
   const replacementChainCountRef = useRef<number>(0);
   const songAutoPlayTimeoutRef = useRef<any>(null);
+  const broadcastMessageRef = useRef<(type: WebSocketMessage['type'], payload?: any) => void>(() => {});
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -659,6 +709,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       musicVolume: audioVolume,
       isMuted,
       isMcSpeaking: isMcSpeakingRef.current,
+      theme: appThemeRef.current,
       fromMaster: true,
     };
 
@@ -1020,6 +1071,17 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                     sender,
                     sound === 'boo' ? 'alert' : 'info'
                   );
+                }
+                break;
+              }
+
+              case 'THEME_UPDATE': {
+                const incomingTheme = (data.payload?.theme || data.theme) as CompactTheme;
+                if (incomingTheme && THEMES[incomingTheme]) {
+                  setAppThemeState(incomingTheme);
+                  try {
+                    localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                  } catch {}
                 }
                 break;
               }
@@ -1506,6 +1568,14 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   setMusicDelayMs(p.delayMs, false);
                 }
                 break;
+              case 'THEME_UPDATE':
+                if (p.theme && THEMES[p.theme as CompactTheme]) {
+                  setAppThemeState(p.theme as CompactTheme);
+                  try {
+                    localStorage.setItem('diskomlekau_app_theme_v1', p.theme);
+                  } catch {}
+                }
+                break;
             }
           }
         }
@@ -1817,6 +1887,16 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               });
             }
             break;
+          case 'THEME_UPDATE': {
+            const incomingTheme = (msg.payload?.theme || (msg as any).theme) as CompactTheme;
+            if (incomingTheme && THEMES[incomingTheme]) {
+              setAppThemeState(incomingTheme);
+              try {
+                localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+              } catch {}
+            }
+            break;
+          }
         }
       };
 
@@ -1868,6 +1948,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         'TRIGGER_SMART_MC',
         'SMART_MC_STATUS',
         'SYNC_STATE',
+        'THEME_UPDATE',
       ]);
       if (criticalTypes.has(type)) {
         if (pendingMessagesRef.current.length >= 25) {
@@ -1878,6 +1959,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     },
     [roomId]
   );
+  broadcastMessageRef.current = broadcastMessage;
 
   const broadcastMcStatus = useCallback(
     (speaking: boolean) => {
@@ -3558,6 +3640,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             isMcSpeaking: isMcSpeakingRef.current,
             musicVolume: audioVolumeRef.current,
             isMuted: isMutedRef.current,
+            theme: appThemeRef.current,
           },
           clientCount: Math.max(1, peerConnectionsRef.current.size + 1),
         });
@@ -3717,6 +3800,25 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
               case 'STATUS_UPDATE':
                 sendCurrentSnapshot(conn);
+                break;
+
+              case 'THEME_UPDATE':
+                if (data.payload?.theme || data.theme) {
+                  const newTheme = (data.payload?.theme || data.theme) as CompactTheme;
+                  if (newTheme && newTheme in THEMES) {
+                    setAppThemeState(newTheme);
+                    try {
+                      localStorage.setItem('diskomlekau_app_theme_v1', newTheme);
+                    } catch {}
+                    peerConnectionsRef.current.forEach((c) => {
+                      if (c !== conn && c.open) {
+                        try {
+                          c.send({ action: 'THEME_UPDATE', payload: { theme: newTheme } });
+                        } catch {}
+                      }
+                    });
+                  }
+                }
                 break;
 
               case 'SUBMIT_JURY_SCORE':

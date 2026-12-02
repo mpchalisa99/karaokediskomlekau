@@ -1,28 +1,75 @@
 @import "tailwindcss";
 
 /* Force Dark Mode across all devices, mobile browsers, and Smart TVs */
-:root {
+:root,
+html[data-theme="militer"] {
   color-scheme: dark !important;
   --color-scheme: dark !important;
-  background-color: #060e20 !important;
-  background: #060e20 !important;
-  color: #f8fafc !important;
+  --theme-bg: #1E241E;
+  --theme-bg-deep: #171C17;
+  --theme-surface: #313930;
+  --theme-accent: #E5A95C;
+  --theme-glow: rgba(229, 169, 92, 0.12);
+  --theme-dot: rgba(229, 169, 92, 0.22);
+  --theme-text: #F4F5F0;
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-text) !important;
+}
+
+html[data-theme="modern"] {
+  --theme-bg: #0F172A;
+  --theme-bg-deep: #060E20;
+  --theme-surface: #1E293B;
+  --theme-accent: #38BDF8;
+  --theme-glow: rgba(14, 165, 233, 0.15);
+  --theme-dot: #0284c7;
+  --theme-text: #F8FAFC;
+}
+
+html[data-theme="klasik"] {
+  --theme-bg: #181512;
+  --theme-bg-deep: #120F0D;
+  --theme-surface: #26211D;
+  --theme-accent: #F59E0B;
+  --theme-glow: rgba(245, 158, 11, 0.12);
+  --theme-dot: rgba(245, 158, 11, 0.22);
+  --theme-text: #FAF5FF;
+}
+
+html[data-theme="merah_putih"] {
+  --theme-bg: #1A070B;
+  --theme-bg-deep: #110306;
+  --theme-surface: #2C0C12;
+  --theme-accent: #EF4444;
+  --theme-glow: rgba(220, 38, 38, 0.22);
+  --theme-dot: rgba(255, 255, 255, 0.18);
+  --theme-text: #FFFFFF;
+}
+
+html[data-theme="black"] {
+  --theme-bg: #050505;
+  --theme-bg-deep: #000000;
+  --theme-surface: #121212;
+  --theme-accent: #FFFFFF;
+  --theme-glow: rgba(255, 255, 255, 0.07);
+  --theme-dot: rgba(255, 255, 255, 0.12);
+  --theme-text: #FAFAFA;
 }
 
 html {
   color-scheme: dark !important;
-  background-color: #060e20 !important;
-  background: #060e20 !important;
-  color: #f8fafc !important;
+  background-color: var(--theme-bg) !important;
+  background: var(--theme-bg) !important;
+  color: var(--theme-text) !important;
   width: 100%;
   height: 100%;
 }
 
 body {
   color-scheme: dark !important;
-  background-color: #060e20 !important;
-  background: #060e20 !important;
-  color: #f8fafc !important;
+  background-color: var(--theme-bg) !important;
+  background: var(--theme-bg) !important;
+  color: var(--theme-text) !important;
   min-height: 100vh;
   margin: 0;
   padding: 0;
@@ -30,17 +77,17 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-image: 
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(14, 165, 233, 0.15), transparent),
-    linear-gradient(to bottom, rgba(6, 14, 32, 0.95), rgba(4, 9, 20, 0.98)),
-    radial-gradient(#0284c7 0.75px, transparent 0.75px);
+    radial-gradient(ellipse 80% 50% at 50% -20%, var(--theme-glow), transparent),
+    linear-gradient(to bottom, var(--theme-bg), var(--theme-bg-deep)),
+    radial-gradient(var(--theme-dot) 0.75px, transparent 0.75px);
   background-size: 100% 100%, 100% 100%, 28px 28px;
   background-attachment: fixed;
 }
 
 #root {
   min-height: 100vh;
-  background-color: #060e20 !important;
-  color: #f8fafc !important;
+  background-color: transparent !important;
+  color: var(--theme-text) !important;
 }
 
 h1, h2, h3, .font-display {
@@ -53,14 +100,15 @@ h1, h2, h3, .font-display {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(7, 18, 44, 0.7);
+  background: rgba(0, 0, 0, 0.35);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.35);
+  background: var(--theme-accent);
+  opacity: 0.45;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.75);
+  background: var(--theme-accent);
 }
 
 @keyframes pulseRadar {
@@ -87,8 +135,8 @@ h1, h2, h3, .font-display {
   left: 0;
   width: 8px;
   height: 8px;
-  border-top: 2px solid #38bdf8;
-  border-left: 2px solid #38bdf8;
+  border-top: 2px solid var(--theme-accent);
+  border-left: 2px solid var(--theme-accent);
   pointer-events: none;
 }
 .hud-corner::after {
@@ -98,8 +146,8 @@ h1, h2, h3, .font-display {
   right: 0;
   width: 8px;
   height: 8px;
-  border-bottom: 2px solid #38bdf8;
-  border-right: 2px solid #38bdf8;
+  border-bottom: 2px solid var(--theme-accent);
+  border-right: 2px solid var(--theme-accent);
   pointer-events: none;
 }
 

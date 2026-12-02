@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Search, Loader2, Sparkles, Filter, Link as LinkIcon, Plus, Check, Radio } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
-import { SuffixFilter } from '../types/karaoke';
+import { SuffixFilter, THEMES } from '../types/karaoke';
 import { buildKaraokeQuery } from '../services/youtube';
 
 export const SearchBar: React.FC = () => {
@@ -14,7 +14,9 @@ export const SearchBar: React.FC = () => {
     isSearching,
     addDirectVideoUrl,
     defaultSingerName,
+    appTheme,
   } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const [showDirectLink, setShowDirectLink] = useState(false);
   const [directUrl, setDirectUrl] = useState('');
@@ -59,13 +61,13 @@ export const SearchBar: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-2xl border border-sky-900/60 bg-[#07132c]/90 p-3.5 sm:p-4 shadow-xl backdrop-blur-md">
+    <div className={`flex flex-col gap-2.5 rounded-2xl border ${theme.border} ${theme.surfaceHeader}/95 p-3.5 sm:p-4 shadow-xl backdrop-blur-md transition-colors duration-300`}>
       {/* Primary Search Form */}
       <form onSubmit={handleSearchSubmit} className="flex flex-col gap-2">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2">
           {/* Search Input Box */}
           <div className="relative flex-1">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sky-400">
+            <div className={`pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 ${theme.accent}`}>
               <Search className="h-4 w-4" />
             </div>
             <input
@@ -77,7 +79,7 @@ export const SearchBar: React.FC = () => {
                   ? 'Cari video apa saja di YouTube atau tempel tautan/link YouTube...'
                   : 'Ketik judul lagu, artis, atau tempel link YouTube...'
               }
-              className="w-full rounded-xl border border-sky-900/80 bg-[#040b1a] py-2.5 pl-10 pr-16 text-sm text-white placeholder-slate-400 outline-none transition focus:border-sky-400 focus:ring-1 focus:ring-sky-400"
+              className={`w-full rounded-xl border ${theme.border} ${theme.inputBg} py-2.5 pl-10 pr-16 text-sm ${theme.text} placeholder-slate-400 outline-none transition focus:ring-1`}
             />
             {searchQuery && (
               <button
@@ -91,7 +93,7 @@ export const SearchBar: React.FC = () => {
           </div>
 
           {/* Suffix Filter Options (Termasuk Pilihan Akses Bebas Semua Video YouTube) */}
-          <div className="flex items-center gap-1 bg-[#040b1a] border border-sky-900/80 rounded-xl p-1 shrink-0 overflow-x-auto no-scrollbar">
+          <div className={`flex items-center gap-1 ${theme.inputBg} border ${theme.border} rounded-xl p-1 shrink-0 overflow-x-auto no-scrollbar`}>
             {SUFFIX_OPTIONS.map((opt) => {
               const isSelected = suffixFilter === opt.id;
               const isAllVideo = opt.id === 'none';
@@ -105,10 +107,10 @@ export const SearchBar: React.FC = () => {
                     isSelected
                       ? isAllVideo
                         ? 'bg-gradient-to-r from-red-600 via-rose-600 to-amber-600 text-white shadow-md shadow-red-950/60 border border-amber-300/40'
-                        : 'bg-sky-600 text-white shadow-sm'
+                        : `${theme.accentBg} ${theme.accentText} shadow-sm`
                       : isAllVideo
-                      ? 'text-amber-300 hover:bg-[#1a0f26] hover:text-amber-200'
-                      : 'text-slate-300 hover:bg-[#091838] hover:text-white'
+                      ? 'text-amber-300 hover:bg-white/10 hover:text-amber-200'
+                      : `${theme.subText} hover:bg-white/10 hover:text-white`
                   }`}
                 >
                   <span>{opt.label}</span>
@@ -121,11 +123,11 @@ export const SearchBar: React.FC = () => {
           <button
             type="submit"
             disabled={isSearching || !searchQuery.trim()}
-            className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-sky-600/30 transition hover:brightness-110 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 border border-sky-400/40"
+            className={`flex items-center justify-center gap-2 rounded-xl ${theme.primaryBtn} px-5 py-2.5 text-sm font-bold shadow-md transition hover:brightness-110 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed shrink-0 border ${theme.borderAccent}`}
           >
             {isSearching ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin text-sky-200" />
+                <Loader2 className="h-4 w-4 animate-spin" />
                 <span>Mencari...</span>
               </>
             ) : (

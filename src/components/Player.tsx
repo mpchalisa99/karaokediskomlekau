@@ -17,6 +17,7 @@ import {
 import { useKaraoke } from '../context/KaraokeContext';
 import { CheerCharacterOverlay } from './CheerCharacterOverlay';
 import { MemoizedMasterYouTubeTarget } from './MemoizedYouTubePlayer';
+import { THEMES } from '../types/karaoke';
 
 declare global {
   interface Window {
@@ -53,7 +54,9 @@ export const Player: React.FC = () => {
     isScoreModalOpen,
     triggerSmartMc,
     defaultSingerName,
+    appTheme,
   } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const internalPlayerRef = useRef<any>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
@@ -283,22 +286,22 @@ export const Player: React.FC = () => {
   const nextInQueue = queue.length > 0 ? queue[0] : null;
 
   return (
-    <div className="flex flex-col rounded-2xl border-2 border-sky-900/80 bg-[#07132c] overflow-hidden hud-corner">
+    <div className={`flex flex-col rounded-2xl border-2 ${theme.border} ${theme.surfaceHeader} overflow-hidden hud-corner transition-colors duration-300`}>
       {/* Cockpit / Tactical Top Bar Indicator */}
-      <div className="px-3 sm:px-4 py-2 bg-[#050e22] border-b border-sky-900/60 flex items-center justify-between text-[11px] font-mono text-sky-400 gap-2 flex-wrap">
+      <div className={`px-3 sm:px-4 py-2 ${theme.bgDeep} border-b ${theme.border} flex items-center justify-between text-[11px] font-mono ${theme.accent} gap-2 flex-wrap`}>
         <div className="flex items-center gap-2">
-          <Radio className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-          <span className="font-bold tracking-widest text-sky-300">SUBDIS RUDAL DISKOMLEKAU // MONITOR UTAMA</span>
+          <Radio className={`h-3.5 w-3.5 ${theme.accent} shrink-0`} />
+          <span className={`font-bold tracking-widest ${theme.text}`}>SUBDIS RUDAL DISKOMLEKAU // MONITOR UTAMA</span>
         </div>
         <div className="flex items-center gap-2 sm:gap-3">
           {/* Fixed Room Code & Connection Info (No Popup) */}
-          <div className="flex items-center gap-1.5 rounded-lg bg-[#07132c] px-2.5 py-1 text-[10px] font-mono font-bold text-sky-200 border border-sky-700/70">
-            <Smartphone className="h-3 w-3 text-sky-400" />
+          <div className={`flex items-center gap-1.5 rounded-lg ${theme.surface} px-2.5 py-1 text-[10px] font-mono font-bold ${theme.text} border ${theme.border}`}>
+            <Smartphone className={`h-3 w-3 ${theme.accent}`} />
             <span>ROOM: <strong className="text-amber-300">{roomId}</strong></span>
             <span className="text-emerald-400">({remoteConnectedDevices} HP)</span>
           </div>
 
-          <span className="hidden md:inline text-sky-500 font-mono">FREQ: 124.85 MHz</span>
+          <span className={`hidden md:inline ${theme.accent} font-mono`}>FREQ: 124.85 MHz</span>
           <span className="flex items-center gap-1 text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             STANDBY
@@ -312,24 +315,24 @@ export const Player: React.FC = () => {
 
         {/* Standby View when No Song is Selected */}
         {!currentSong && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#051126] p-6 text-center z-10">
+          <div className={`absolute inset-0 flex flex-col items-center justify-center ${theme.bgDeep} p-6 text-center z-10`}>
             <div className="relative flex items-center justify-center mb-4">
-              <div className="absolute h-28 w-28 rounded-full border border-dashed border-sky-400/30" />
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-950 border border-sky-400/50">
-                <Radio className="h-7 w-7 text-sky-400" />
+              <div className={`absolute h-28 w-28 rounded-full border border-dashed ${theme.borderAccent}`} />
+              <div className={`flex h-14 w-14 items-center justify-center rounded-2xl ${theme.surface} border ${theme.borderAccent}`}>
+                <Radio className={`h-7 w-7 ${theme.accent}`} />
               </div>
             </div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-sky-950 px-3.5 py-1 text-xs font-mono font-bold tracking-wider text-sky-300 border border-sky-500/40 mb-2">
+            <div className={`inline-flex items-center gap-2 rounded-full ${theme.surface} px-3.5 py-1 text-xs font-mono font-bold tracking-wider ${theme.accent} border ${theme.border} mb-2`}>
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
               STATUS: STANDBY // SIAP TEMPUR
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-white tracking-wide mb-2">
               VOCAL SIMULATION SYSTEM DISKOMLEKAU
             </h2>
-            <p className="text-xs sm:text-sm text-sky-200/80 max-w-lg mb-4">
+            <p className={`text-xs sm:text-sm ${theme.subText} max-w-lg mb-4`}>
               Silakan pilih lagu dari katalog rekomendasi di bawah atau gunakan kolom pencarian untuk memulai bernyanyi.
             </p>
-            <div className="flex items-center gap-2 rounded-xl bg-[#061430] border border-amber-400/60 px-4 py-2 font-mono text-xs font-bold text-amber-300">
+            <div className={`flex items-center gap-2 rounded-xl ${theme.surface} border border-amber-400/60 px-4 py-2 font-mono text-xs font-bold text-amber-300`}>
               <Smartphone className="h-4 w-4 text-amber-400" />
               <span>KODE ROOM: <strong className="text-white font-black text-sm">{roomId}</strong></span>
             </div>
@@ -416,14 +419,14 @@ export const Player: React.FC = () => {
       </div>
 
       {/* Control Deck & Soundboard */}
-      <div className="p-3.5 sm:p-4 bg-[#050e22] border-t border-sky-900/60 flex flex-col gap-3">
+      <div className={`p-3.5 sm:p-4 ${theme.bgDeep} border-t ${theme.border} flex flex-col gap-3`}>
         {/* Playback Controls & Volume */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Main Controls: Replay, Play/Pause, Next */}
           <div className="flex items-center gap-2">
             <button
               onClick={replayCurrentSong}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0b1c3e] border border-sky-900/70 text-sky-200 hover:bg-sky-900/50 hover:text-white transition active:scale-95"
+              className={`flex h-9 w-9 items-center justify-center rounded-xl ${theme.surface} border ${theme.border} ${theme.text} hover:opacity-90 transition active:scale-95`}
               title="Ulangi Lagu Dari Awal"
             >
               <RotateCcw className="h-4 w-4" />
@@ -431,15 +434,15 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => togglePlayPause()}
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-tr from-sky-600 via-blue-600 to-indigo-700 text-white shadow-lg shadow-sky-500/30 hover:brightness-110 active:scale-95 transition border border-sky-400/40"
+              className={`flex h-11 w-11 items-center justify-center rounded-xl ${theme.primaryBtn} shadow-lg hover:brightness-110 active:scale-95 transition border ${theme.borderAccent}`}
               title={isPlaying ? 'Jeda Lagu' : 'Putar Lagu'}
             >
-              {isPlaying ? <Pause className="h-5 w-5 fill-white" /> : <Play className="h-5 w-5 fill-white ml-0.5" />}
+              {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
             </button>
 
             <button
               onClick={() => skipNextSong()}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0b1c3e] border border-sky-900/70 text-sky-200 hover:bg-sky-900/50 hover:text-white transition active:scale-95"
+              className={`flex h-9 w-9 items-center justify-center rounded-xl ${theme.surface} border ${theme.border} ${theme.text} hover:opacity-90 transition active:scale-95`}
               title="Lagu Berikutnya (Skip Next)"
             >
               <SkipForward className="h-4 w-4" />
@@ -473,10 +476,10 @@ export const Player: React.FC = () => {
           </div>
 
           {/* Unified Volume Control */}
-          <div className="flex items-center gap-2 bg-[#091838] px-3 py-1.5 rounded-xl border border-sky-900/60">
+          <div className={`flex items-center gap-2 ${theme.surface} px-3 py-1.5 rounded-xl border ${theme.border}`}>
             <button
               onClick={() => setIsMuted(!isMuted)}
-              className="text-sky-300 hover:text-white transition"
+              className={`${theme.accent} hover:text-white transition`}
               title={isMuted ? 'Buka Suara' : 'Bisukan Suara'}
             >
               {isMuted || audioVolume === 0 ? (
@@ -494,16 +497,17 @@ export const Player: React.FC = () => {
                 setAudioVolume(Number(e.target.value));
                 if (isMuted) setIsMuted(false);
               }}
-              className="w-20 sm:w-28 accent-sky-400 h-1.5 bg-[#0b1c3e] rounded-lg cursor-pointer"
+              className="w-20 sm:w-28 h-1.5 bg-black/40 rounded-lg cursor-pointer"
+              style={{ accentColor: theme.hexAccent }}
             />
-            <span className="text-[11px] font-mono text-sky-300 w-8 text-right">
+            <span className={`text-[11px] font-mono ${theme.accent} w-8 text-right`}>
               {isMuted ? '0%' : `${audioVolume}%`}
             </span>
           </div>
         </div>
 
         {/* Vocal Sync Delay / Music Buffer Adjuster (0 - 250ms) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sky-900/40 bg-[#040e24]/70 p-2 rounded-xl">
+        <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t ${theme.border} ${theme.surface} p-2 rounded-xl`}>
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
             <Zap className="h-3.5 w-3.5 text-amber-400" />
             <span>SINKRONISASI MUSIK (DELAY BUFFER):</span>
@@ -527,7 +531,7 @@ export const Player: React.FC = () => {
               step="5"
               value={musicDelayMs}
               onChange={(e) => setMusicDelayMs(Number(e.target.value))}
-              className="w-24 sm:w-32 accent-amber-400 h-1.5 bg-[#0b1c3e] rounded-lg cursor-pointer"
+              className="w-24 sm:w-32 accent-amber-400 h-1.5 bg-black/40 rounded-lg cursor-pointer"
             />
             <button
               onClick={() => setMusicDelayMs(Math.min(250, musicDelayMs + 5))}
@@ -555,8 +559,8 @@ export const Player: React.FC = () => {
         </div>
 
         {/* Compact Tactical Soundboard */}
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-sky-900/40 flex-wrap">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-300 uppercase tracking-wider">
+        <div className={`flex items-center justify-between gap-2 pt-2 border-t ${theme.border} flex-wrap`}>
+          <div className={`flex items-center gap-1.5 text-[11px] font-bold ${theme.accent} uppercase tracking-wider`}>
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
             <span>Efek Suara:</span>
           </div>
@@ -564,7 +568,7 @@ export const Player: React.FC = () => {
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               onClick={() => triggerSoundFx('hormat')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-400/60 px-2.5 py-1 text-xs text-sky-200 hover:text-white transition active:scale-95 shadow-sm"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.borderAccent} px-2.5 py-1 text-xs ${theme.text} transition active:scale-95 shadow-sm`}
               title="Beri Hormat (KASIH HORMAT)"
             >
               <span>🫡</span>
@@ -582,7 +586,7 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => triggerSoundFx('applause')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-800/80 px-2.5 py-1 text-xs text-sky-200 hover:text-white transition active:scale-95"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.border} px-2.5 py-1 text-xs ${theme.text} transition active:scale-95`}
               title="Tepuk Tangan"
             >
               <span>👏</span>
@@ -591,7 +595,7 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => triggerSoundFx('cheer')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-800/80 px-2.5 py-1 text-xs text-sky-200 hover:text-white transition active:scale-95"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.border} px-2.5 py-1 text-xs ${theme.text} transition active:scale-95`}
               title="Sorak Komando"
             >
               <span>🎉</span>
@@ -600,7 +604,7 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => triggerSoundFx('airhorn')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-800/80 px-2.5 py-1 text-xs text-sky-200 hover:text-white transition active:scale-95"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.border} px-2.5 py-1 text-xs ${theme.text} transition active:scale-95`}
               title="Sirine"
             >
               <span>📢</span>
@@ -609,7 +613,7 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => triggerSoundFx('ding')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-800/80 px-2.5 py-1 text-xs text-sky-200 hover:text-white transition active:scale-95"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.border} px-2.5 py-1 text-xs ${theme.text} transition active:scale-95`}
               title="Lempar Kursi (Aksi Panggung Lucu)"
             >
               <span>🪑</span>
@@ -627,7 +631,7 @@ export const Player: React.FC = () => {
 
             <button
               onClick={() => triggerSoundFx('laugh')}
-              className="flex items-center gap-1 rounded-lg bg-[#0a1a3a] hover:bg-sky-900/50 border border-sky-800/80 px-2.5 py-1 text-xs text-amber-300 hover:text-white transition active:scale-95"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} hover:opacity-90 border ${theme.border} px-2.5 py-1 text-xs text-amber-300 transition active:scale-95`}
               title="Tawa"
             >
               <span>😂</span>

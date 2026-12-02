@@ -45,6 +45,7 @@ interface RoomState {
   musicDelayMs: number;
   musicVolume: number;
   isMuted: boolean;
+  theme?: string;
 }
 
 // In-memory room repository
@@ -74,6 +75,7 @@ function getOrCreateRoom(roomId: string): RoomState {
       musicDelayMs: 70,
       musicVolume: 100,
       isMuted: false,
+      theme: 'militer',
     };
     rooms.set(cleanId, room);
   }
@@ -1889,6 +1891,7 @@ async function startServer() {
           musicDelayMs: room.musicDelayMs ?? 70,
           musicVolume: room.musicVolume ?? 100,
           isMuted: room.isMuted ?? false,
+          theme: room.theme || 'militer',
           clientCount: room.clients.size,
           clients: getRoomClientSummaries(room),
           juryVotes: Array.from(room.juryVotes.values()),
@@ -2493,6 +2496,27 @@ async function startServer() {
                 type: 'MUSIC_SYNC_DELAY',
                 roomId: room.roomId,
                 payload: { delayMs: clamped },
+                timestamp: Date.now(),
+              });
+            }
+            break;
+          }
+
+          case 'THEME_UPDATE': {
+            const newTheme = msg.payload?.theme || msg.theme;
+            if (
+              newTheme === 'militer' ||
+              newTheme === 'modern' ||
+              newTheme === 'klasik' ||
+              newTheme === 'merah_putih' ||
+              newTheme === 'black'
+            ) {
+              room.theme = newTheme;
+              room.lastUpdated = Date.now();
+              broadcastToRoom(room, {
+                type: 'THEME_UPDATE',
+                roomId: room.roomId,
+                payload: { theme: newTheme },
                 timestamp: Date.now(),
               });
             }

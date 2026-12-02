@@ -30,8 +30,9 @@ import {
   Scale,
   Trophy,
   Award,
+  Palette,
 } from 'lucide-react';
-import { Song, QueueItem, SuffixFilter, getScoreQuote, SmartMcAnnouncement, ConnectionStatus } from '../types/karaoke';
+import { Song, QueueItem, SuffixFilter, getScoreQuote, SmartMcAnnouncement, ConnectionStatus, CompactTheme, THEMES, isValidTheme } from '../types/karaoke';
 import { CURATED_LIBRARY, CATEGORY_PRESETS, extractYoutubeVideoId, fetchOEmbedInfo, getHitsIndonesiaSongs, refreshIndonesianTrendingHits } from '../services/youtube';
 import { generateSmartMcAnnouncement } from '../services/smartMc';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -110,6 +111,17 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [isMcSpeakingOnTv, setIsMcSpeakingOnTv] = useState<boolean>(false);
   const mcSpeakingLockTimerRef = useRef<any>(null);
+
+  // Global App Theme State (Synchronized across all screens)
+  const [appTheme, setAppThemeState] = useState<CompactTheme>(() => {
+    try {
+      const saved = localStorage.getItem('diskomlekau_app_theme_v1') as CompactTheme;
+      if (saved && THEMES[saved]) return saved;
+    } catch {}
+    return 'militer';
+  });
+  const [showThemePicker, setShowThemePicker] = useState<boolean>(false);
+  const currentTheme = THEMES[appTheme] || THEMES.militer;
 
   const setMcSpeakingLock = useCallback((speaking: boolean) => {
     if (mcSpeakingLockTimerRef.current) {
@@ -463,6 +475,12 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               if (Array.isArray(data.room.juryVotes)) {
                 setJuryVotersList(data.room.juryVotes.map((v: any) => ({ juryName: v.juryName, score: v.score })));
               }
+              if (isValidTheme(data.room.theme)) {
+                setAppThemeState(data.room.theme);
+                try {
+                  localStorage.setItem('diskomlekau_app_theme_v1', data.room.theme);
+                } catch {}
+              }
               if (data.clientCount !== undefined) setClientCount(data.clientCount);
             }
           }
@@ -501,6 +519,12 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               if (typeof r.musicDelayMs === 'number') setTvMusicDelay(r.musicDelayMs);
               if (typeof r.musicVolume === 'number') setMusicVolume(r.musicVolume);
               if (typeof r.isMuted === 'boolean') setIsMusicMuted(r.isMuted);
+              if (isValidTheme(r.theme)) {
+                setAppThemeState(r.theme);
+                try {
+                  localStorage.setItem('diskomlekau_app_theme_v1', r.theme);
+                } catch {}
+              }
               if (typeof syncData.clientCount === 'number') {
                 setClientCount(syncData.clientCount);
               } else if (typeof r.clientCount === 'number') {
@@ -590,8 +614,24 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
         if (typeof data.payload?.isMuted === 'boolean' || typeof data.isMuted === 'boolean') {
           setIsMusicMuted(data.payload?.isMuted ?? data.isMuted);
         }
+        const stTheme = data.payload?.theme || data.theme;
+        if (isValidTheme(stTheme)) {
+          setAppThemeState(stTheme);
+          try {
+            localStorage.setItem('diskomlekau_app_theme_v1', stTheme);
+          } catch {}
+        }
         setIsConnected(true);
         setPeerConnectionState('connected');
+      }
+      if (data && data.action === 'THEME_UPDATE') {
+        const t = data.payload?.theme || data.theme;
+        if (isValidTheme(t)) {
+          setAppThemeState(t);
+          try {
+            localStorage.setItem('diskomlekau_app_theme_v1', t);
+          } catch {}
+        }
       }
       if (data && data.action === 'SMART_MC_STATUS') {
         setMcSpeakingLock(Boolean(data.payload?.isSpeaking));
@@ -640,6 +680,98 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
     }
     return false;
   }, []);
+
+  const handleThemeChange = useCallback(
+    (newTheme: CompactTheme) => {
+      setAppThemeState(newTheme);
+      try {
+        localStorage.setItem('diskomlekau_app_theme_v1', newTheme);
+        if (typeof document !== 'undefined') {
+          document.documentElement.setAttribute('data-theme', newTheme);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('diskomlekau-theme-change', { detail: newTheme }));
+        }
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('karaoke_local_sync');
+          ch.postMessage({ type: 'THEME_UPDATE', roomId, payload: { theme: newTheme }, timestamp: Date.now() });
+          ch.close();
+        }
+      } catch {}
+
+      // 1. WebSocket broadcast
+      sendWsReliable('THEME_UPDATE', { theme: newTheme });
+
+      // 2. PeerJS DataConnection broadcast
+      sendPeerAction('THEME_UPDATE', { theme: newTheme });
+
+      // 3. Vercel /api/room-sync & Express fallback
+      fetch('/api/room-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId,
+          action: 'THEME_UPDATE',
+          theme: newTheme,
+          senderId: clientId,
+          senderName: singerNameRef.current,
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+
+      setShowThemePicker(false);
+      showToast(`Tema diubah: ${THEMES[newTheme].name}`);
+    },
+    [roomId, clientId, sendWsReliable, sendPeerAction, showToast]
+  );
+
+  useEffect(() => {
+    try {
+      if (typeof document !== 'undefined') {
+        document.documentElement.setAttribute('data-theme', appTheme);
+      }
+    } catch {}
+  }, [appTheme]);
+
+  useEffect(() => {
+    const handleCustomTheme = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail as CompactTheme;
+      if (detail && THEMES[detail]) {
+        setAppThemeState(detail);
+      }
+    };
+    const handleStorageTheme = (e: StorageEvent) => {
+      if (e.key === 'diskomlekau_app_theme_v1' && e.newValue && THEMES[e.newValue as CompactTheme]) {
+        setAppThemeState(e.newValue as CompactTheme);
+      }
+    };
+    window.addEventListener('diskomlekau-theme-change', handleCustomTheme);
+    window.addEventListener('storage', handleStorageTheme);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('karaoke_local_sync');
+        channel.onmessage = (ev) => {
+          const msg = ev.data;
+          if (msg?.roomId === roomId && msg?.type === 'THEME_UPDATE') {
+            const incoming = (msg.payload?.theme || msg.theme) as CompactTheme;
+            if (incoming && THEMES[incoming]) {
+              setAppThemeState(incoming);
+            }
+          }
+        };
+      } catch {}
+    }
+
+    return () => {
+      window.removeEventListener('diskomlekau-theme-change', handleCustomTheme);
+      window.removeEventListener('storage', handleStorageTheme);
+      try {
+        channel?.close();
+      } catch {}
+    };
+  }, [roomId]);
 
   const connectToTvPeer = useCallback(() => {
     if (reconnectPeerTimerRef.current) {
@@ -1108,6 +1240,12 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   if (typeof data.payload.musicDelayMs === 'number') setTvMusicDelay(data.payload.musicDelayMs);
                   if (typeof data.payload.musicVolume === 'number') setMusicVolume(data.payload.musicVolume);
                   if (typeof data.payload.isMuted === 'boolean') setIsMusicMuted(data.payload.isMuted);
+                  if (data.payload.theme && THEMES[data.payload.theme as CompactTheme]) {
+                    setAppThemeState(data.payload.theme as CompactTheme);
+                    try {
+                      localStorage.setItem('diskomlekau_app_theme_v1', data.payload.theme);
+                    } catch {}
+                  }
                   if (Array.isArray(data.payload.juryVotes)) {
                     setJuryVotersList(data.payload.juryVotes.map((v: any) => ({ juryName: v.juryName, score: v.score })));
                   }
@@ -1225,6 +1363,17 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 }
                 break;
               }
+
+              case 'THEME_UPDATE': {
+                const incomingTheme = (data.payload?.theme || data.theme) as CompactTheme;
+                if (incomingTheme && THEMES[incomingTheme]) {
+                  setAppThemeState(incomingTheme);
+                  try {
+                    localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                  } catch {}
+                }
+                break;
+              }
             }
           } catch (e) {
             console.warn('Error parsing WS message:', e);
@@ -1339,6 +1488,14 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setQueue(data.payload.queue);
               } else if (data.payload?.queueId) {
                 setQueue((prev) => prev.filter((q) => q.queueId !== data.payload.queueId));
+              }
+            } else if (data.type === 'THEME_UPDATE') {
+              const incomingTheme = (data.payload?.theme || data.theme) as CompactTheme;
+              if (incomingTheme && THEMES[incomingTheme]) {
+                setAppThemeState(incomingTheme);
+                try {
+                  localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                } catch {}
               }
             }
           } catch (e) {}
@@ -2154,36 +2311,36 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
 
   return (
     <div
-      className={`text-slate-100 flex flex-col font-sans select-none ${
-        isEmbedded ? 'h-full overflow-y-auto pb-20 bg-[#060e20]' : 'min-h-screen pb-28 max-w-lg mx-auto bg-[#060e20]'
+      className={`${currentTheme.text} flex flex-col font-sans select-none transition-colors duration-300 ${
+        isEmbedded ? `h-full overflow-y-auto pb-20 ${currentTheme.bg}` : `min-h-screen pb-28 max-w-lg mx-auto ${currentTheme.bg}`
       }`}
     >
       {/* Toast Notification Banner */}
       {toastMessage && (
         <div className="fixed top-3 inset-x-3 z-50 flex items-center justify-center animate-in fade-in slide-in-from-top-4 duration-200">
-          <div className="flex items-center gap-2 rounded-2xl bg-sky-600 px-4 py-2.5 text-xs font-bold text-white shadow-2xl shadow-sky-950 border border-sky-300/40 backdrop-blur-md">
-            <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
+          <div className={`flex items-center gap-2 rounded-2xl ${currentTheme.accentBg} ${currentTheme.accentText} px-4 py-2.5 text-xs font-bold shadow-2xl border border-white/20 backdrop-blur-md`}>
+            <Sparkles className="h-4 w-4 shrink-0" />
             <span>{toastMessage}</span>
           </div>
         </div>
       )}
 
       {/* Clean, Simple Mobile Header */}
-      <header className="sticky top-0 z-40 border-b border-sky-900/60 bg-[#07132c]/95 backdrop-blur-md px-3.5 py-2.5 shadow-md">
+      <header className={`sticky top-0 z-40 border-b ${currentTheme.border} ${currentTheme.surfaceHeader}/95 backdrop-blur-md px-3.5 py-2.5 shadow-md`}>
         <div className="flex items-center justify-between gap-2">
           {/* Logo & TV Connection Status */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#02060d] shadow shrink-0 border border-sky-400/60 overflow-hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className={`relative flex h-9 w-9 items-center justify-center rounded-full bg-black shadow shrink-0 border ${currentTheme.borderAccent} overflow-hidden`}>
               <img
                 src="/assets/aistudio/1795037935766_8c0daa07.jpg"
                 alt="Logo DISKOMLEKAU Karaoke"
                 className="h-full w-full object-cover"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-display text-sm font-black tracking-tight text-white">
-                  KARAOKE <span className="text-sky-400">DISKOMLEKAU</span>
+                <span className="font-display text-sm font-black tracking-tight text-white truncate">
+                  KARAOKE <span className={currentTheme.accent}>DISKOMLEKAU</span>
                 </span>
               </div>
               <div className="flex items-center gap-1.5 text-[11px] font-mono font-semibold">
@@ -2206,19 +2363,19 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   }
                 >
                   {effectiveConnectionStatus === 'connected'
-                    ? 'Terhubung ke TV'
+                    ? 'Terhubung'
                     : effectiveConnectionStatus === 'reconnecting'
-                    ? 'Menyambung Ulang...'
-                    : 'Koneksi Terputus'}
+                    ? 'Menyambung...'
+                    : 'Terputus'}
                 </span>
-                <span className="text-slate-400 text-[10px]">({roomId})</span>
+                <span className={`${currentTheme.subText} text-[10px]`}>({roomId})</span>
                 {effectiveConnectionStatus !== 'connected' && (
                   <button
                     onClick={() => {
                       handleRequestReconnect();
                       connectToTvPeer();
                     }}
-                    className="ml-1 rounded bg-sky-600/80 px-1.5 py-0.5 text-[9px] font-bold text-white active:scale-95"
+                    className={`ml-1 rounded ${currentTheme.accentBg} ${currentTheme.accentText} px-1.5 py-0.5 text-[9px] font-bold active:scale-95`}
                     title="Sambung Ulang Sekarang"
                   >
                     ↻
@@ -2228,24 +2385,77 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             </div>
           </div>
 
-          {/* Actions: PWA Install & User Name Badge */}
-          <div className="flex items-center gap-1.5">
+          {/* Actions: Theme Picker, PWA Install & User Name Badge */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Global Theme Switcher */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowThemePicker((prev) => !prev)}
+                aria-label="Pilih tema aplikasi"
+                className={`flex h-8 items-center gap-1 rounded-xl ${currentTheme.surface} border ${currentTheme.border} px-2 text-[11px] font-bold ${currentTheme.text} hover:opacity-90 transition`}
+                title="Ganti Tema (Militer / Modern / Klasik / Merah Putih / Black)"
+              >
+                <Palette className={`h-3.5 w-3.5 ${currentTheme.accent}`} />
+                <span className="hidden xs:inline whitespace-nowrap">{currentTheme.name}</span>
+              </button>
+
+              {showThemePicker && (
+                <div
+                  className={`absolute right-0 top-10 z-50 w-44 rounded-2xl border ${currentTheme.border} ${currentTheme.surface} p-1.5 shadow-2xl flex flex-col gap-1`}
+                >
+                  {(Object.keys(THEMES) as CompactTheme[]).map((tKey) => {
+                    const t = THEMES[tKey];
+                    const isSelected = appTheme === tKey;
+                    return (
+                      <button
+                        key={tKey}
+                        type="button"
+                        onClick={() => handleThemeChange(tKey)}
+                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-bold transition ${
+                          isSelected
+                            ? `${currentTheme.accentBg} ${currentTheme.accentText}`
+                            : `hover:bg-white/10 ${currentTheme.text}`
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 whitespace-nowrap">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full border border-white/40 shrink-0"
+                            style={{
+                              background:
+                                tKey === 'merah_putih'
+                                  ? 'linear-gradient(180deg, #DC2626 50%, #FFFFFF 50%)'
+                                  : tKey === 'black'
+                                  ? '#050505'
+                                  : t.hexAccent,
+                            }}
+                          />
+                          {t.name}
+                        </span>
+                        {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <PWAInstallButton variant="mobile" />
 
             {isEditingSinger ? (
-              <div className="flex items-center gap-1 bg-[#040915] p-1 rounded-xl border border-sky-400 shadow">
+              <div className={`flex items-center gap-1 ${currentTheme.inputBg} p-1 rounded-xl border ${currentTheme.borderAccent} shadow`}>
                 <input
                   type="text"
                   value={singerInput}
                   onChange={(e) => setSingerInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleSaveSinger()}
-                  className="w-24 rounded bg-transparent px-1.5 py-0.5 text-xs text-white outline-none"
+                  className="w-20 rounded bg-transparent px-1.5 py-0.5 text-xs text-white outline-none"
                   placeholder="Nama Anda"
                   autoFocus
                 />
                 <button
                   onClick={handleSaveSinger}
-                  className="rounded-lg bg-sky-600 px-2 py-1 text-[10px] font-bold text-white shrink-0"
+                  className={`rounded-lg ${currentTheme.accentBg} ${currentTheme.accentText} px-2 py-1 text-[10px] font-bold shrink-0`}
                 >
                   <Check className="h-3 w-3" />
                 </button>
@@ -2256,12 +2466,12 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   setSingerInput(singerName);
                   setIsEditingSinger(true);
                 }}
-                className="flex items-center gap-1.5 rounded-xl bg-[#091838] px-2.5 py-1.5 text-xs border border-sky-800 hover:border-sky-500 transition shadow-sm"
+                className={`flex items-center gap-1 rounded-xl ${currentTheme.surface} px-2 py-1.5 text-xs border ${currentTheme.border} hover:opacity-90 transition shadow-sm`}
                 title="Sentuh untuk mengganti nama Anda"
               >
-                <User className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                <span className="text-amber-300 font-bold truncate max-w-[85px]">{singerName}</span>
-                <span className="text-[10px] text-sky-400">✏️</span>
+                <User className={`h-3.5 w-3.5 ${currentTheme.accent} shrink-0`} />
+                <span className={`${currentTheme.accent} font-bold truncate max-w-[72px]`}>{singerName}</span>
+                <span className="text-[10px]">✏️</span>
               </button>
             )}
           </div>
@@ -2276,8 +2486,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
       </div>
 
       {/* "SEDANG TAYANG DI LAYAR TV" (Live Synchronized Player Card) */}
-      <section className="bg-gradient-to-r from-[#071533] to-[#091b40] p-3 border-b border-sky-900/60 shadow-inner">
-        <div className="flex items-center justify-between text-[11px] font-bold text-sky-300 mb-1.5">
+      <section className={`${currentTheme.surfaceAlt} p-3 border-b ${currentTheme.border} shadow-inner`}>
+        <div className={`flex items-center justify-between text-[11px] font-bold ${currentTheme.accent} mb-1.5`}>
           <span className="flex items-center gap-1.5 uppercase tracking-wide">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
             Sedang Tayang di Layar TV
@@ -4400,15 +4610,15 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
       </main>
 
       {/* Clean, Simple Fixed Bottom Navigation Bar (6 Clear Tabs including Wireless Mic & Dewan Juri) */}
-      <nav className="fixed bottom-0 inset-x-0 z-45 bg-[#07132c]/98 border-t border-sky-900/80 backdrop-blur-lg px-1.5 py-1.5 max-w-lg mx-auto shadow-2xl">
+      <nav className={`fixed bottom-0 inset-x-0 z-45 ${currentTheme.surfaceHeader}/98 border-t ${currentTheme.border} backdrop-blur-lg px-1.5 py-1.5 max-w-lg mx-auto shadow-2xl`}>
         <div className="grid grid-cols-6 gap-0.5 sm:gap-1">
           {/* Tab 1: Cari Lagu */}
           <button
             onClick={() => setActiveTab('search')}
             className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-xl transition ${
               activeTab === 'search'
-                ? 'bg-sky-600 text-white font-black shadow-lg'
-                : 'text-slate-400 hover:text-sky-300'
+                ? `${currentTheme.accentBg} ${currentTheme.accentText} font-black shadow-lg`
+                : `${currentTheme.subText} hover:text-white`
             }`}
           >
             <Search className="h-4 w-4 mb-0.5" />

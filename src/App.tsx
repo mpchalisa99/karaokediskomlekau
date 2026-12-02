@@ -16,8 +16,11 @@ import { MobileClientView } from './components/MobileClientView';
 import { RemoteNotificationsToast } from './components/RemoteNotificationsToast';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
+import { THEMES } from './types/karaoke';
+
 function MasterKaraokeApp() {
-  const { isTvMode, isCompactMode, setIsCompactMode } = useKaraoke();
+  const { isTvMode, isCompactMode, setIsCompactMode, appTheme } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -41,21 +44,21 @@ function MasterKaraokeApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#060e20] text-slate-100 flex flex-col font-sans">
+    <div className={`min-h-screen ${theme.bg} ${theme.text} flex flex-col font-sans transition-colors duration-300`}>
       {/* Navigation Header */}
       <Header />
 
       {/* Saran Banner Otomatis saat dibuka di layar kecil/HP (< 768px) */}
       {isSmallScreen && !dismissCompactHint && (
-        <div className="bg-[#0b1f44] border-b border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2">
-          <p className="text-xs text-slate-200 leading-snug">
-            Layar HP terdeteksi · Gunakan <strong className="text-amber-300">Mode Compact</strong> agar pas di layar vertikal.
+        <div className={`${theme.surfaceHeader} border-b ${theme.border} px-3 py-2 flex items-center justify-between gap-2`}>
+          <p className={`text-xs ${theme.text} leading-snug`}>
+            Layar HP terdeteksi · Gunakan <strong className={theme.accent}>Mode Compact</strong> agar pas di layar vertikal.
           </p>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsCompactMode(true)}
-              className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 whitespace-nowrap"
+              className={`rounded-lg ${theme.accentBg} ${theme.accentText} px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap`}
             >
               Mode Compact
             </button>

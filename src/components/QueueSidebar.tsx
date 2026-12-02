@@ -18,7 +18,7 @@ import {
   ArrowUpToLine,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
-import { QueueItem } from '../types/karaoke';
+import { QueueItem, THEMES } from '../types/karaoke';
 
 export const QueueSidebar: React.FC = () => {
   const {
@@ -33,7 +33,9 @@ export const QueueSidebar: React.FC = () => {
     isQueueOpenMobile,
     setIsQueueOpenMobile,
     defaultSingerName,
+    appTheme,
   } = useKaraoke();
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const [activeTab, setActiveTab] = useState<'queue' | 'history'>('queue');
   const [editingSingerQueueId, setEditingSingerQueueId] = useState<string | null>(null);
@@ -67,11 +69,11 @@ export const QueueSidebar: React.FC = () => {
   };
 
   const content = (
-    <div className="flex h-full flex-col bg-[#07132c]/98 border-l-2 border-sky-900/70 shadow-2xl">
+    <div className={`flex h-full flex-col ${theme.surfaceHeader} border-l-2 ${theme.border} shadow-2xl transition-colors duration-300`}>
       {/* Top Header */}
-      <div className="flex items-center justify-between border-b border-sky-900/60 p-4 bg-[#050e22]">
+      <div className={`flex items-center justify-between border-b ${theme.border} p-4 ${theme.bgDeep}`}>
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-sky-600 to-blue-800 text-sky-200 border border-sky-400/50 shadow">
+          <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${theme.accentBg} ${theme.accentText} border ${theme.borderAccent} shadow`}>
             <ListMusic className="h-5 w-5" />
           </div>
           <div>
@@ -79,11 +81,11 @@ export const QueueSidebar: React.FC = () => {
               <h3 className="font-display text-sm font-bold text-white tracking-wide">
                 Antrean Lagu
               </h3>
-              <span className="rounded bg-sky-950 px-1.5 py-0.2 text-[9px] font-mono text-emerald-400 border border-sky-700">
+              <span className={`rounded ${theme.surface} px-1.5 py-0.2 text-[9px] font-mono text-emerald-400 border ${theme.border}`}>
                 LIVE
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">
+            <p className={`text-[11px] ${theme.subText}`}>
               {queue.length} lagu dalam daftar tunggu
             </p>
           </div>
@@ -94,7 +96,7 @@ export const QueueSidebar: React.FC = () => {
           {queue.length > 1 && (
             <button
               onClick={handleShuffleQueue}
-              className="flex items-center gap-1 rounded-lg bg-[#0b1c3e] border border-sky-800/80 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-600 hover:text-white transition"
+              className={`flex items-center gap-1 rounded-lg ${theme.surface} border ${theme.border} px-2 py-1 text-[10px] font-bold ${theme.text} hover:opacity-90 transition`}
               title="Acak Urutan Antrean"
             >
               <Shuffle className="h-3 w-3" />
@@ -104,7 +106,7 @@ export const QueueSidebar: React.FC = () => {
 
           <button
             onClick={() => setIsQueueOpenMobile(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#091838] text-sky-300 hover:text-white md:hidden border border-sky-900"
+            className={`flex h-8 w-8 items-center justify-center rounded-xl ${theme.surface} ${theme.accent} hover:text-white md:hidden border ${theme.border}`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -112,13 +114,13 @@ export const QueueSidebar: React.FC = () => {
       </div>
 
       {/* Tabs: Antrean vs Riwayat */}
-      <div className="flex border-b border-sky-900/60 px-4 pt-2 gap-2 bg-[#050e22]">
+      <div className={`flex border-b ${theme.border} px-4 pt-2 gap-2 ${theme.bgDeep}`}>
         <button
           onClick={() => setActiveTab('queue')}
           className={`flex items-center gap-1.5 border-b-2 pb-2 text-xs font-bold transition ${
             activeTab === 'queue'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-white'
+              ? `${theme.borderAccent} ${theme.accent}`
+              : `border-transparent ${theme.subText} hover:text-white`
           }`}
         >
           <ListMusic className="h-3.5 w-3.5" />
@@ -129,8 +131,8 @@ export const QueueSidebar: React.FC = () => {
           onClick={() => setActiveTab('history')}
           className={`flex items-center gap-1.5 border-b-2 pb-2 text-xs font-bold transition ${
             activeTab === 'history'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-white'
+              ? `${theme.borderAccent} ${theme.accent}`
+              : `border-transparent ${theme.subText} hover:text-white`
           }`}
         >
           <History className="h-3.5 w-3.5" />
@@ -140,17 +142,17 @@ export const QueueSidebar: React.FC = () => {
 
       {/* Currently Playing Card */}
       {currentSong && (
-        <div className="mx-4 mt-3 rounded-xl border border-sky-500/40 bg-gradient-to-r from-sky-950/70 to-[#07132c] p-3 shadow-lg">
-          <div className="flex items-center justify-between text-[11px] text-sky-300 font-bold mb-1.5">
+        <div className={`mx-4 mt-3 rounded-xl border ${theme.borderAccent} ${theme.surface} p-3 shadow-lg`}>
+          <div className={`flex items-center justify-between text-[11px] ${theme.accent} font-bold mb-1.5`}>
             <span className="flex items-center gap-1 tracking-wider">
               <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
               SEDANG MENGUDARA
             </span>
             {/* Animated Equalizer bars */}
             <div className="flex items-end gap-0.5 h-3">
-              <span className="w-0.5 h-full bg-sky-400 animate-pulse" />
+              <span className={`w-0.5 h-full ${theme.accentBg} animate-pulse`} />
               <span className="w-0.5 h-2/3 bg-amber-400 animate-pulse delay-75" />
-              <span className="w-0.5 h-4/5 bg-sky-300 animate-pulse delay-150" />
+              <span className={`w-0.5 h-4/5 ${theme.accentBg} animate-pulse delay-150`} />
             </div>
           </div>
 
@@ -158,11 +160,11 @@ export const QueueSidebar: React.FC = () => {
             <img
               src={currentSong.thumbnailUrl}
               alt={currentSong.title}
-              className="h-11 w-14 rounded-lg object-cover border border-sky-800 shrink-0"
+              className={`h-11 w-14 rounded-lg object-cover border ${theme.border} shrink-0`}
             />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-white">{currentSong.title}</p>
-              <p className="truncate text-[11px] text-sky-300/70">{currentSong.channelTitle}</p>
+              <p className={`truncate text-[11px] ${theme.subText}`}>{currentSong.channelTitle}</p>
             </div>
           </div>
         </div>
@@ -173,11 +175,11 @@ export const QueueSidebar: React.FC = () => {
         {activeTab === 'queue' ? (
           queue.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#091838] border border-sky-900 text-sky-400 mb-3 shadow-md">
+              <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${theme.surface} border ${theme.border} ${theme.accent} mb-3 shadow-md`}>
                 <Rocket className="h-6 w-6 rotate-45 text-amber-400" />
               </div>
               <p className="text-xs font-bold text-slate-200">Manifest Antrean Masih Kosong</p>
-              <p className="text-[11px] text-sky-300/70 max-w-xs mt-1">
+              <p className={`text-[11px] ${theme.subText} max-w-xs mt-1`}>
                 Gunakan bilah pencarian atau scan barcode HP di atas untuk memasukkan lagu prajurit ke antrean!
               </p>
             </div>
@@ -188,7 +190,7 @@ export const QueueSidebar: React.FC = () => {
               return (
                 <div
                   key={item.queueId}
-                  className="group relative flex flex-col gap-2 rounded-2xl border border-sky-900/80 bg-[#061026]/95 p-3 hover:border-sky-400 hover:bg-[#091838] transition shadow-md"
+                  className={`group relative flex flex-col gap-2 rounded-2xl border ${theme.border} ${theme.surface} p-3 hover:opacity-95 transition shadow-md`}
                 >
                   {/* Top Row: Order Badge, Thumbnail, Title & Singer */}
                   <div className="flex items-center gap-2.5">
@@ -318,20 +320,20 @@ export const QueueSidebar: React.FC = () => {
             history.map((song, idx) => (
               <div
                 key={`${song.id}-${idx}`}
-                className="flex items-center justify-between rounded-xl border border-sky-900/70 bg-[#061026] p-2 hover:bg-[#091838]"
+                className={`flex items-center justify-between rounded-xl border ${theme.border} ${theme.surface} p-2`}
               >
                 <img
                   src={song.thumbnailUrl}
                   alt={song.title}
-                  className="h-9 w-12 rounded object-cover border border-sky-900"
+                  className={`h-9 w-12 rounded object-cover border ${theme.border}`}
                 />
                 <div className="min-w-0 flex-1 px-2">
                   <p className="truncate text-xs font-semibold text-white">{song.title}</p>
-                  <p className="truncate text-[10px] text-sky-300/70">{song.channelTitle}</p>
+                  <p className={`truncate text-[10px] ${theme.subText}`}>{song.channelTitle}</p>
                 </div>
                 <button
                   onClick={() => playSongNow(song, defaultSingerName)}
-                  className="rounded-lg bg-sky-900/60 border border-sky-600/50 px-2 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-600 hover:text-white"
+                  className={`rounded-lg ${theme.primaryBtn} border ${theme.borderAccent} px-2 py-1 text-[11px] font-bold`}
                   title="Putar Ulang Lagu Ini"
                 >
                   Putar
@@ -344,13 +346,13 @@ export const QueueSidebar: React.FC = () => {
 
       {/* Footer Controls: Clear Queue */}
       {queue.length > 0 && activeTab === 'queue' && (
-        <div className="border-t border-sky-900/60 p-3 bg-[#050e22] flex items-center justify-between">
-          <span className="text-[11px] text-sky-300 font-mono">
+        <div className={`border-t ${theme.border} p-3 ${theme.bgDeep} flex items-center justify-between`}>
+          <span className={`text-[11px] ${theme.accent} font-mono`}>
             Total {queue.length} giliran prajurit
           </span>
           <button
             onClick={clearQueue}
-            className="flex items-center gap-1 text-[11px] font-bold text-sky-400 hover:text-rose-400 transition"
+            className="flex items-center gap-1 text-[11px] font-bold text-rose-400 hover:text-rose-300 transition"
           >
             <Trash2 className="h-3 w-3" />
             <span>Kosongkan Antrean</span>

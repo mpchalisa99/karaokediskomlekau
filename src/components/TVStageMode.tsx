@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
-import { getScoreQuote } from '../types/karaoke';
+import { getScoreQuote, CompactTheme, THEMES } from '../types/karaoke';
 import { fetchServerNetworkInfo, getUniversalBarcodeUrl, NetworkInfo } from '../services/network';
 import {
   enterFullScreen,
@@ -69,7 +69,11 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     dismissSmartMc,
     connectionStatus,
     unlockTvAudio,
+    appTheme,
+    setAppTheme,
   } = useKaraoke();
+
+  const theme = THEMES[appTheme] || THEMES.militer;
 
   const currentSongRef = useRef(currentSong);
   useEffect(() => {
@@ -428,8 +432,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
               alignItems: 'center',
               padding: '24px',
               borderRadius: '24px',
-              backgroundColor: '#091838',
-              border: '2px solid #38bdf8',
+              backgroundColor: theme.hexHeader,
+              border: `2px solid ${theme.hexAccent}`,
               textAlign: 'center',
               maxWidth: '360px',
               width: '100%',
@@ -517,8 +521,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          backgroundColor: '#040f25',
-          borderBottom: '2px solid rgba(56, 189, 248, 0.6)',
+          backgroundColor: theme.hexHeader,
+          borderBottom: `2px solid ${theme.hexBorder}`,
           padding: '0 12px',
           boxSizing: 'border-box',
           flexShrink: 0,
@@ -561,9 +565,9 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                border: '2px solid rgba(56, 189, 248, 0.85)',
+                border: `2px solid ${theme.hexAccent}`,
                 borderRadius: '12px',
-                backgroundColor: '#062138',
+                backgroundColor: theme.hexSurface,
                 padding: '4px 14px',
                 boxSizing: 'border-box',
                 overflow: 'hidden',
@@ -756,7 +760,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'radial-gradient(circle at center, #071c3d 0%, #030c1c 65%, #00040a 100%)',
+                background: `radial-gradient(circle at center, ${theme.hexSurface} 0%, ${theme.hexBg} 65%, ${theme.hexBgDeep} 100%)`,
                 color: '#ffffff',
                 padding: '28px',
                 textAlign: 'center',
@@ -772,7 +776,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
                   width: '440px',
                   height: '440px',
                   borderRadius: '50%',
-                  border: '1.5px dashed rgba(56, 189, 248, 0.25)',
+                  border: `1.5px dashed ${theme.hexAccentSoft}`,
                   pointerEvents: 'none',
                 }}
               />
@@ -949,8 +953,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
             height: '100%',
             display: 'flex',
             flexDirection: 'column',
-            background: 'linear-gradient(to bottom, #061229, #040c1d, #020713)',
-            borderLeft: '1px solid rgba(56, 189, 248, 0.3)',
+            background: `linear-gradient(to bottom, ${theme.hexHeader}, ${theme.hexBg}, ${theme.hexBgDeep})`,
+            borderLeft: `2px solid ${theme.hexBorder}`,
             flexShrink: 0,
             boxSizing: 'border-box',
             zIndex: 20,
@@ -962,8 +966,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
           <div
             style={{
               padding: '8px 10px',
-              borderBottom: '1px solid rgba(56, 189, 248, 0.3)',
-              backgroundColor: 'rgba(0, 0, 0, 0.6)',
+              borderBottom: `1px solid ${theme.hexBorder}`,
+              backgroundColor: theme.hexBgDeep,
               flexShrink: 0,
               boxSizing: 'border-box',
             }}
@@ -1190,8 +1194,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
           <div
             style={{
               padding: '6px 8px',
-              backgroundColor: 'rgba(0, 0, 0, 0.85)',
-              borderTop: '1px solid rgba(56, 189, 248, 0.3)',
+              backgroundColor: theme.hexBgDeep,
+              borderTop: `1px solid ${theme.hexBorder}`,
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
@@ -1592,8 +1596,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          backgroundColor: '#000000',
-          borderTop: '1px solid rgba(56, 189, 248, 0.35)',
+          backgroundColor: theme.hexHeader,
+          borderTop: `2px solid ${theme.hexBorder}`,
           padding: '0 16px',
           boxSizing: 'border-box',
           flexShrink: 0,
@@ -1602,8 +1606,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
         aria-label="Running Text Ticker & Kontrol TV"
       >
         {/* Indikator Live & Status Koneksi di Kiri */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fcd34d', fontFamily: 'monospace', fontSize: '11px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', paddingRight: '12px', borderRight: '1px solid rgba(255,255,255,0.1)', flexShrink: 0 }}>
-          <Radio style={{ width: '14px', height: '14px', color: '#38bdf8' }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: theme.hexAccent, fontFamily: 'monospace', fontSize: '11px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', paddingRight: '12px', borderRight: '1px solid rgba(255,255,255,0.1)', flexShrink: 0 }}>
+          <Radio style={{ width: '14px', height: '14px', color: theme.hexAccent }} />
           <span>DISKOMLEK LIVE</span>
           <span
             style={{
@@ -1701,6 +1705,31 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
             title="Panggil Pantun Smart MC Diskomlekau (Tekan OK/Enter pada Remote TV)"
           >
             <span>🎙️ Pantun MC</span>
+          </button>
+          <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
+          <button
+            onClick={() => {
+              const themeOrder = Object.keys(THEMES) as CompactTheme[];
+              const nextIdx = (themeOrder.indexOf(appTheme) + 1) % themeOrder.length;
+              setAppTheme(themeOrder[nextIdx]);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              color: '#ffffff',
+              backgroundColor: theme.hexSurface,
+              border: `1.5px solid ${theme.hexAccent}`,
+              cursor: 'pointer',
+              padding: '3px 10px',
+              borderRadius: '6px',
+              fontWeight: 800,
+              fontSize: '11px',
+              outline: 'none',
+            }}
+            title="Ganti Tema Tampilan (Militer / Modern / Klasik / Merah Putih / Black)"
+          >
+            <span>🎨 Tema: {theme.name}</span>
           </button>
           <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
           <button
