@@ -57,6 +57,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     notifyPlaybackTime,
     handlePlayerEnded,
     skipNextSong,
+    replaceUnembeddableSong,
     isScoreModalOpen,
     setIsScoreModalOpen,
     currentScoreData,
@@ -69,6 +70,11 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     connectionStatus,
     unlockTvAudio,
   } = useKaraoke();
+
+  const currentSongRef = useRef(currentSong);
+  useEffect(() => {
+    currentSongRef.current = currentSong;
+  }, [currentSong]);
 
   const [tvQrUrl, setTvQrUrl] = useState<string>('');
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
@@ -230,18 +236,17 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
             return;
           }
 
-          // Otomatis tangani jika video dibatasi embed (Error 150/101/100) agar TV tidak macet
-          if (
+          // Otomatis ganti ke versi karaoke yang bisa diputar jika video dibatasi embed (Error 150/101/100)
+          const rawErrInfo = parsed.info?.errorCode ?? parsed.info ?? parsed.data;
+          const isEmbedError =
             parsed.event === 'onError' ||
-            parsed.info === 150 ||
-            parsed.info === 101 ||
-            parsed.data === 150 ||
-            parsed.data === 101 ||
-            parsed.info === 100 ||
-            parsed.data === 100
-          ) {
-            console.warn('YouTube embed restriction detected, skipping:', parsed);
-            skipNextSong();
+            rawErrInfo === 150 ||
+            rawErrInfo === 101 ||
+            rawErrInfo === 100;
+          if (isEmbedError) {
+            const errCode = typeof rawErrInfo === 'number' ? rawErrInfo : 150;
+            console.warn('YouTube embed restriction detected, finding playable replacement:', parsed);
+            replaceUnembeddableSong(currentSongRef.current, errCode);
             return;
           }
 
@@ -257,7 +262,7 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     };
     window.addEventListener('message', handleTvMessage);
     return () => window.removeEventListener('message', handleTvMessage);
-  }, [handlePlayerEnded, notifyPlaybackTime, skipNextSong]);
+  }, [handlePlayerEnded, notifyPlaybackTime, replaceUnembeddableSong]);
 
   const clientUrl = getUniversalBarcodeUrl(roomId, networkInfo);
 

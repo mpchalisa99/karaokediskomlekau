@@ -38,6 +38,7 @@ export const Player: React.FC = () => {
     setIsMuted,
     skipNextSong,
     replayCurrentSong,
+    replaceUnembeddableSong,
     evaluateCurrentSong,
     handlePlayerEnded,
     playerRef,
@@ -55,6 +56,25 @@ export const Player: React.FC = () => {
   } = useKaraoke();
 
   const internalPlayerRef = useRef<any>(null);
+  const loadedVideoIdRef = useRef<string | null>(null);
+  const currentSongRef = useRef(currentSong);
+  const audioVolumeRef = useRef(audioVolume);
+  const isMutedRef = useRef(isMuted);
+  const replaceUnembeddableSongRef = useRef(replaceUnembeddableSong);
+
+  useEffect(() => {
+    currentSongRef.current = currentSong;
+  }, [currentSong]);
+  useEffect(() => {
+    audioVolumeRef.current = audioVolume;
+  }, [audioVolume]);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+  useEffect(() => {
+    replaceUnembeddableSongRef.current = replaceUnembeddableSong;
+  }, [replaceUnembeddableSong]);
+
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
 
@@ -108,16 +128,17 @@ export const Player: React.FC = () => {
             setIsPlayerReady(true);
             playerRef.current = event.target;
             internalPlayerRef.current = event.target;
+            loadedVideoIdRef.current = currentSongRef.current?.id || null;
             try {
               if (event.target && typeof event.target.unloadModule === 'function') {
                 event.target.unloadModule('captions');
                 event.target.unloadModule('cc');
               }
-              if (isMuted) {
+              if (isMutedRef.current) {
                 event.target.mute();
               } else {
                 event.target.unMute();
-                event.target.setVolume(audioVolume);
+                event.target.setVolume(audioVolumeRef.current);
               }
               event.target.playVideo();
               setIsPlaying(true);
@@ -133,6 +154,7 @@ export const Player: React.FC = () => {
             if (event.data === 0) {
               handlePlayerEnded();
             } else if (event.data === 1) {
+              setPlayerError(null);
               setIsPlaying(true);
             } else if (event.data === 2) {
               setIsPlaying(false);
@@ -140,41 +162,39 @@ export const Player: React.FC = () => {
           },
           onError: (event: any) => {
             console.warn('YouTube Player error code:', event.data);
-            const errCode = event.data;
-            let errMsg = 'Video ini dibatasi atau tidak dapat disematkan oleh pengunggah.';
+            const errCode = Number(event.data || 150);
+            let errMsg = 'Video ini dibatasi oleh pemilik. Mencari versi karaoke lain...';
             if (errCode === 101 || errCode === 150) {
-              errMsg = 'Pemilik video YouTube membatasi pemutaran embed (Error 150/101). Otomatis melanjutkan ke lagu berikutnya dalam antrean...';
+              errMsg = 'Pemutaran di situs lain dinonaktifkan pemilik video (Error 150/101). Otomatis mencari versi karaoke lain...';
             } else if (errCode === 100 || errCode === 2) {
-              errMsg = 'Video tidak ditemukan atau format ID tidak valid.';
+              errMsg = 'Video tidak tersedia. Otomatis mencari versi karaoke alternatif...';
             }
             setPlayerError(errMsg);
-            // Otomatis lewati ke lagu berikutnya agar sesi karaoke tidak terhenti
-            setTimeout(() => {
-              skipNextSong();
-            }, 3000);
+            replaceUnembeddableSongRef.current(currentSongRef.current, errCode);
           },
         },
       });
     } catch (err) {
       console.error('Error instantiating YT player:', err);
     }
-  }, [currentSong?.id, audioVolume, isMuted, handlePlayerEnded, setIsPlaying, playerRef, skipNextSong]);
+  }, [currentSong?.id, handlePlayerEnded, setIsPlaying, playerRef]);
 
-  // Load new video when currentSong changes
+  // Load new video ONLY when currentSong.id changes (tidak reload saat volume/mute berubah)
   useEffect(() => {
     if (currentSong?.id) {
+      setPlayerError(null);
       if (!internalPlayerRef.current) {
         initPlayer();
-      } else if (isPlayerReady) {
+      } else if (isPlayerReady && loadedVideoIdRef.current !== currentSong.id) {
+        loadedVideoIdRef.current = currentSong.id;
         try {
-          setPlayerError(null);
           internalPlayerRef.current.loadVideoById({
             videoId: currentSong.id,
             startSeconds: 0,
           });
-          if (!isMuted) {
+          if (!isMutedRef.current) {
             internalPlayerRef.current.unMute?.();
-            internalPlayerRef.current.setVolume?.(audioVolume);
+            internalPlayerRef.current.setVolume?.(audioVolumeRef.current);
           }
           internalPlayerRef.current.playVideo?.();
           setIsPlaying(true);
@@ -187,13 +207,15 @@ export const Player: React.FC = () => {
         }
       }
     } else {
+      loadedVideoIdRef.current = null;
+      setPlayerError(null);
       if (internalPlayerRef.current && isPlayerReady) {
         try {
           internalPlayerRef.current.stopVideo?.();
         } catch {}
       }
     }
-  }, [currentSong?.id, isPlayerReady, setIsPlaying, initPlayer, audioVolume, isMuted]);
+  }, [currentSong?.id, isPlayerReady, setIsPlaying, initPlayer]);
 
   // Sync volume with player
   useEffect(() => {

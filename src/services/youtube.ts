@@ -857,6 +857,66 @@ interface CachedHitsPayload {
   updatedAt: number;
 }
 
+export const BLOCKED_YT_IDS_STORAGE_KEY = 'diskomlekau_blocked_yt_ids_v1';
+const memoryBlockedYoutubeIds = new Set<string>();
+
+function loadBlockedYoutubeIdsSet(): Set<string> {
+  if (typeof window !== 'undefined' && memoryBlockedYoutubeIds.size === 0) {
+    try {
+      const raw = localStorage.getItem(BLOCKED_YT_IDS_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          arr.forEach((id) => {
+            if (typeof id === 'string' && id.trim()) {
+              memoryBlockedYoutubeIds.add(id.trim());
+            }
+          });
+        }
+      }
+    } catch {}
+  }
+  return memoryBlockedYoutubeIds;
+}
+
+export function getBlockedYoutubeIds(): Set<string> {
+  return loadBlockedYoutubeIdsSet();
+}
+
+export function recordBlockedYoutubeId(videoId?: string | null): void {
+  if (!videoId || !videoId.trim()) return;
+  const set = loadBlockedYoutubeIdsSet();
+  set.add(videoId.trim());
+  if (typeof window !== 'undefined') {
+    try {
+      const list = Array.from(set).slice(-200);
+      localStorage.setItem(BLOCKED_YT_IDS_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+}
+
+export function scoreSongEmbedLikelihood(song: Song, suffix: SuffixFilter = 'karaoke'): number {
+  const title = (song.title || '').toLowerCase();
+  const channel = (song.channelTitle || '').toLowerCase();
+  let score = 0;
+  if (song.isCurated) score += 15;
+  if (/\b(karaoke|minus\s*one|no\s*vocal|tanpa\s*vokal|instrumental)\b/i.test(title)) score += 30;
+  if (/\b(lirik|lyrics|cover)\b/i.test(title)) score += 10;
+  if (/\b(capleo|sing\s*king|karafun|e-motion|gp\s*records|karaoke\s*version)\b/i.test(channel)) score += 20;
+  if (suffix !== 'none') {
+    if (/\bvevo\b|-\s*topic$/i.test(channel)) score -= 45;
+    if (/\b(official\s*music\s*video|official\s*video|official\s*mv|official\s*audio)\b/i.test(title)) score -= 22;
+  }
+  return score;
+}
+
+export function rankAndFilterPlayableSongs(songs: Song[], suffix: SuffixFilter = 'karaoke'): Song[] {
+  const blocked = loadBlockedYoutubeIdsSet();
+  const nonBlocked = songs.filter((s) => s?.id && !blocked.has(s.id));
+  const pool = nonBlocked.length > 0 ? nonBlocked : songs;
+  return [...pool].sort((a, b) => scoreSongEmbedLikelihood(b, suffix) - scoreSongEmbedLikelihood(a, suffix));
+}
+
 function mergeUniqueSongs(primary: Song[], secondary: Song[]): Song[] {
   const seen = new Set<string>();
   const merged: Song[] = [];
@@ -873,16 +933,21 @@ function mergeUniqueSongs(primary: Song[], secondary: Song[]): Song[] {
  */
 export function getHitsIndonesiaSongs(): Song[] {
   const curated = CURATED_LIBRARY['hits-indonesia'] || [];
-  if (typeof window === 'undefined') return curated;
+  const blocked = loadBlockedYoutubeIdsSet();
+  const filterUnblocked = (list: Song[]) => {
+    const clean = list.filter((s) => s?.id && !blocked.has(s.id));
+    return clean.length > 0 ? clean : list;
+  };
+  if (typeof window === 'undefined') return filterUnblocked(curated);
   try {
     const raw = localStorage.getItem(HITS_INDO_CACHE_KEY);
-    if (!raw) return curated;
+    if (!raw) return filterUnblocked(curated);
     const parsed = JSON.parse(raw) as CachedHitsPayload;
     if (Array.isArray(parsed?.songs) && parsed.songs.length > 0) {
-      return mergeUniqueSongs(parsed.songs, curated);
+      return filterUnblocked(mergeUniqueSongs(parsed.songs, curated));
     }
   } catch {}
-  return curated;
+  return filterUnblocked(curated);
 }
 
 export function getHitsIndonesiaLastUpdated(): number | null {
@@ -1016,7 +1081,7 @@ export async function searchYouTube(
     if (resp.ok) {
       const data = await resp.json();
       if (data.success && Array.isArray(data.songs) && data.songs.length > 0) {
-        return data.songs.map((v: any) => ({
+        const mapped: Song[] = data.songs.map((v: any) => ({
           id: v.id,
           title: decodeHtmlEntities(v.title || ''),
           channelTitle: v.channelTitle || 'YouTube',
@@ -1025,6 +1090,7 @@ export async function searchYouTube(
           publishedAt: v.publishedAt,
           isCurated: false,
         }));
+        return rankAndFilterPlayableSongs(mapped, suffix);
       }
     }
   } catch (err) {
@@ -1035,7 +1101,7 @@ export async function searchYouTube(
   try {
     const invidiousResults = await searchViaInvidious(finalQuery);
     if (invidiousResults.length > 0) {
-      return invidiousResults;
+      return rankAndFilterPlayableSongs(invidiousResults, suffix);
     }
   } catch (e) {
     // continue to fallback
@@ -1046,15 +1112,73 @@ export async function searchYouTube(
   const cachedHits = getHitsIndonesiaSongs();
   const matchedCached = cachedHits.filter((s) => s.title.toLowerCase().includes(lowerQ));
   if (matchedCached.length > 0) {
-    return matchedCached;
+    return rankAndFilterPlayableSongs(matchedCached, suffix);
   }
   for (const songs of Object.values(CURATED_LIBRARY)) {
     if (songs.some((s) => s.title.toLowerCase().includes(lowerQ))) {
-      return songs;
+      return rankAndFilterPlayableSongs(songs, suffix);
     }
   }
 
   return cachedHits;
+}
+
+/**
+ * Cari versi alternatif karaoke yang dapat diputar (embeddable) jika video gagal karena Error 101/150/100.
+ */
+export async function findPlayableKaraokeReplacement(
+  failedSong: Song,
+  extraBlockedIds?: Set<string>
+): Promise<Song | null> {
+  const blocked = new Set<string>(loadBlockedYoutubeIdsSet());
+  if (failedSong?.id) blocked.add(failedSong.id);
+  if (extraBlockedIds) {
+    extraBlockedIds.forEach((id) => blocked.add(id));
+  }
+
+  const cleanedTitle = (failedSong?.title || '')
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(
+      /\b(official\s*music\s*video|official\s*video|official\s*mv|official\s*audio|video\s*klip|music\s*video|vevo|hd|4k|full\s*album|karaoke|lyrics?|lirik|no\s*vocal|instrumental)\b/gi,
+      ' '
+    )
+    .replace(/[^\p{L}\p{N}\s\-–]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleanedTitle) return null;
+
+  // 1. Cek terlebih dahulu di koleksi terkurasi / Hits Indonesia yang terbukti lancar di-embed
+  const keywords = cleanedTitle
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
+  const allCurated = mergeUniqueSongs(
+    getHitsIndonesiaSongs(),
+    Object.values(CURATED_LIBRARY).flat()
+  ).filter((s) => s?.id && !blocked.has(s.id));
+
+  if (keywords.length > 0) {
+    const curatedMatch = allCurated.find((s) => {
+      const hay = `${s.title} ${s.channelTitle}`.toLowerCase();
+      const matchedCount = keywords.filter((kw) => hay.includes(kw)).length;
+      return matchedCount >= Math.min(2, keywords.length);
+    });
+    if (curatedMatch) {
+      return curatedMatch;
+    }
+  }
+
+  // 2. Cari versi karaoke via API pencarian online & pilih kandidat non-blocked dengan skor embed tertinggi
+  try {
+    const candidates = await searchYouTube(cleanedTitle, 'karaoke');
+    const unblocked = candidates.filter((s) => s?.id && !blocked.has(s.id));
+    if (unblocked.length > 0) {
+      return rankAndFilterPlayableSongs(unblocked, 'karaoke')[0] || unblocked[0];
+    }
+  } catch {}
+
+  return null;
 }
 
 export interface SearchResultWrapper {

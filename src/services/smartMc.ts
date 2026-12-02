@@ -918,9 +918,18 @@ function tryBrowserSpeechFallback(
     }
 
     let settled = false;
+    let resumeInterval: ReturnType<typeof setInterval> | null = null;
+    const stopKeepAlive = () => {
+      if (resumeInterval) {
+        clearInterval(resumeInterval);
+        resumeInterval = null;
+      }
+    };
+
     const finishSpeech = () => {
       if (settled || sessionId !== activePlaybackSessionId) return;
       settled = true;
+      stopKeepAlive();
       onDone();
     };
 
@@ -928,9 +937,23 @@ function tryBrowserSpeechFallback(
     utterance.onerror = () => {
       if (settled || sessionId !== activePlaybackSessionId) return;
       settled = true;
+      stopKeepAlive();
       onFailed();
     };
     window.speechSynthesis.speak(utterance);
+
+    // Keep-alive agar Web Speech API tidak terjeda oleh fokus audio YouTube iframe saat lagu mulai play
+    resumeInterval = setInterval(() => {
+      if (settled || sessionId !== activePlaybackSessionId) {
+        stopKeepAlive();
+        return;
+      }
+      try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {}
+    }, 400);
 
     // Fallback check in case speechSynthesis silently drops on Android WebView
     setTimeout(() => {
@@ -942,15 +965,17 @@ function tryBrowserSpeechFallback(
           !window.speechSynthesis.pending
         ) {
           settled = true;
+          stopKeepAlive();
           onFailed();
         }
       } catch {
         if (!settled && sessionId === activePlaybackSessionId) {
           settled = true;
+          stopKeepAlive();
           onFailed();
         }
       }
-    }, 1600);
+    }, 2200);
     return true;
   } catch {
     return false;
@@ -976,6 +1001,8 @@ export function stopSmartMcSpeech(): void {
       activeMcAudioRef.onabort = null;
       activeMcAudioRef.onloadedmetadata = null;
       activeMcAudioRef.onplaying = null;
+      activeMcAudioRef.onpause = null;
+      activeMcAudioRef.ontimeupdate = null;
       activeMcAudioRef.pause();
       activeMcAudioRef.src = '';
     } catch {
@@ -1067,6 +1094,8 @@ export function playSmartMcAudio(
         activeMcAudioRef.onabort = null;
         activeMcAudioRef.onloadedmetadata = null;
         activeMcAudioRef.onplaying = null;
+        activeMcAudioRef.onpause = null;
+        activeMcAudioRef.ontimeupdate = null;
         activeMcAudioRef.pause();
         activeMcAudioRef.src = '';
       } catch {}
@@ -1083,7 +1112,7 @@ export function playSmartMcAudio(
 
   onStart?.();
 
-  const ttsEndpoint = `/api/tts?text=${encodeURIComponent(resolvedText.slice(0, 260))}&tier=${encodeURIComponent(resolvedTier)}`;
+  const ttsEndpoint = `/api/tts?text=${encodeURIComponent(resolvedText.slice(0, 360))}&tier=${encodeURIComponent(resolvedTier)}`;
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
   const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
 
@@ -1153,6 +1182,8 @@ export function playSmartMcAudio(
           audio.onabort = null;
           audio.onloadedmetadata = null;
           audio.onplaying = null;
+          audio.onpause = null;
+          audio.ontimeupdate = null;
           audio.pause();
           audio.src = '';
         } catch {}
@@ -1162,10 +1193,41 @@ export function playSmartMcAudio(
         tryPlayCandidate(index + 1);
       };
 
+      let pauseResumeAttempts = 0;
+
       audio.onloadedmetadata = applyVoiceSpeed;
       audio.onplaying = () => {
         clearCandidateStallTimer();
         applyVoiceSpeed();
+      };
+      audio.ontimeupdate = () => {
+        if (audio.currentTime > 0) {
+          clearCandidateStallTimer();
+        }
+      };
+      // Pulihkan otomatis jika OS/WebView (Android/Tizen/Chrome) mem-pause <audio> MC saat YouTube iframe mulai play
+      audio.onpause = () => {
+        if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId || audio.ended) return;
+        if (pauseResumeAttempts < 5) {
+          pauseResumeAttempts += 1;
+          setTimeout(() => {
+            if (
+              !attemptSettled &&
+              !hasCompleted &&
+              sessionId === activePlaybackSessionId &&
+              audio.paused &&
+              !audio.ended
+            ) {
+              try {
+                applyVoiceSpeed();
+                const resumePromise = audio.play();
+                if (resumePromise && typeof resumePromise.catch === 'function') {
+                  resumePromise.catch(() => {});
+                }
+              } catch {}
+            }
+          }, 120 * pauseResumeAttempts);
+        }
       };
       audio.onended = () => {
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;

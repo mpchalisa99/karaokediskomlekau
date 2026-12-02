@@ -98,11 +98,10 @@ export function useWebRTCAudioReceiver({ socketRef, roomId }: UseWebRTCAudioRece
     [socketRef]
   );
 
-  // Web Audio API DelayNode + Loudness Boost + Limiter for TV Music Sync & Ducking
+  // Web Audio API DelayNode + Loudness Boost + Limiter for TV Music Sync (Volume konstan tanpa ducking)
   const musicDelayNodeRef = useRef<DelayNode | null>(null);
   const musicGainNodeRef = useRef<GainNode | null>(null);
   const musicCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
-  const musicBoostMultiplierRef = useRef<number>(1.45);
   const connectedMusicElementsRef = useRef<WeakSet<HTMLMediaElement>>(new WeakSet());
   const musicDelayMsRef = useRef<number>(70);
 
@@ -127,7 +126,7 @@ export function useWebRTCAudioReceiver({ socketRef, roomId }: UseWebRTCAudioRece
       const delay = ctx.createDelay(1.0);
       delay.delayTime.setValueAtTime(musicDelayMsRef.current / 1000, ctx.currentTime);
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(musicBoostMultiplierRef.current, ctx.currentTime);
+      gain.gain.setValueAtTime(1.45, ctx.currentTime);
 
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.setValueAtTime(-8, ctx.currentTime);
@@ -181,24 +180,6 @@ export function useWebRTCAudioReceiver({ socketRef, roomId }: UseWebRTCAudioRece
 
     return audioContextRef.current;
   }, [ensureMusicAudioGraph]);
-
-  // Smoothly adjust music loudness boost / ducking multiplier (1.45 normal, ~0.35 when MC speaks)
-  const setMusicBoostMultiplier = useCallback((multiplier: number) => {
-    const clamped = Math.max(0.05, Math.min(2.0, multiplier));
-    musicBoostMultiplierRef.current = clamped;
-    const ctx = audioContextRef.current;
-    const gainNode = musicGainNodeRef.current;
-    if (ctx && gainNode) {
-      try {
-        const now = ctx.currentTime;
-        gainNode.gain.cancelScheduledValues(now);
-        gainNode.gain.setValueAtTime(gainNode.gain.value, now);
-        gainNode.gain.linearRampToValueAtTime(clamped, now + 0.18);
-      } catch {
-        gainNode.gain.value = clamped;
-      }
-    }
-  }, []);
 
   // Update Music Delay with smooth Web Audio DelayNode parameter ramping
   const setMusicDelayMs = useCallback(
@@ -1285,6 +1266,5 @@ export function useWebRTCAudioReceiver({ socketRef, roomId }: UseWebRTCAudioRece
     musicDelayMs,
     setMusicDelayMs,
     connectMusicMediaElement,
-    setMusicBoostMultiplier,
   };
 }
