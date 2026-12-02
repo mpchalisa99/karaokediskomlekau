@@ -319,7 +319,10 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     return 'militer';
   });
 
+  const lastThemeActionAtRef = useRef<number>(0);
+
   const setAppTheme = useCallback((theme: CompactTheme) => {
+    lastThemeActionAtRef.current = Date.now();
     setAppThemeState(theme);
     try {
       localStorage.setItem('diskomlekau_app_theme_v1', theme);
@@ -341,7 +344,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     fetch('/api/room-sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, action: 'THEME_UPDATE', theme, payload: { theme } }),
+      body: JSON.stringify({ roomId, action: 'THEME_UPDATE', theme, payload: { theme, fromMaster: true } }),
     }).catch(() => {});
   }, [roomId]);
 
@@ -359,12 +362,17 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     const handleCustomTheme = (e: Event) => {
       const detail = (e as CustomEvent)?.detail as CompactTheme;
       if (detail && THEMES[detail]) {
+        lastThemeActionAtRef.current = Date.now();
+        appThemeRef.current = detail;
         setAppThemeState(detail);
       }
     };
     const handleStorageTheme = (e: StorageEvent) => {
       if (e.key === 'diskomlekau_app_theme_v1' && e.newValue && THEMES[e.newValue as CompactTheme]) {
-        setAppThemeState(e.newValue as CompactTheme);
+        const next = e.newValue as CompactTheme;
+        lastThemeActionAtRef.current = Date.now();
+        appThemeRef.current = next;
+        setAppThemeState(next);
       }
     };
     window.addEventListener('diskomlekau-theme-change', handleCustomTheme);
@@ -862,6 +870,20 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           if (typeof data.room.isMuted === 'boolean') {
             setIsMuted((prev) => (prev === data.room.isMuted ? prev : data.room.isMuted));
           }
+          if (
+            Date.now() - lastThemeActionAtRef.current > 3000 &&
+            data.room.themeUpdatedAt > 0 &&
+            data.room.theme &&
+            THEMES[data.room.theme as CompactTheme] &&
+            data.room.theme !== appThemeRef.current
+          ) {
+            const incomingTheme = data.room.theme as CompactTheme;
+            setAppThemeState(incomingTheme);
+            try {
+              localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+              document.documentElement.setAttribute('data-theme', incomingTheme);
+            } catch {}
+          }
           if (data.clientCount !== undefined) {
             setRemoteConnectedDevices((prev) => (prev === data.clientCount ? prev : data.clientCount));
           }
@@ -975,6 +997,20 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   if (typeof data.payload.isMuted === 'boolean') {
                     setIsMuted((prev) => (prev === data.payload.isMuted ? prev : data.payload.isMuted));
                   }
+                  if (
+                    Date.now() - lastThemeActionAtRef.current > 3000 &&
+                    data.payload.themeUpdatedAt > 0 &&
+                    data.payload.theme &&
+                    THEMES[data.payload.theme as CompactTheme] &&
+                    data.payload.theme !== appThemeRef.current
+                  ) {
+                    const incomingTheme = data.payload.theme as CompactTheme;
+                    setAppThemeState(incomingTheme);
+                    try {
+                      localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                      document.documentElement.setAttribute('data-theme', incomingTheme);
+                    } catch {}
+                  }
                   if (data.payload.clientCount !== undefined) {
                     setRemoteConnectedDevices((prev) => (prev === data.payload.clientCount ? prev : data.payload.clientCount));
                   }
@@ -1078,9 +1114,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               case 'THEME_UPDATE': {
                 const incomingTheme = (data.payload?.theme || data.theme) as CompactTheme;
                 if (incomingTheme && THEMES[incomingTheme]) {
+                  lastThemeActionAtRef.current = Date.now();
                   setAppThemeState(incomingTheme);
                   try {
                     localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                    document.documentElement.setAttribute('data-theme', incomingTheme);
                   } catch {}
                 }
                 break;
@@ -1394,6 +1432,16 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 });
                 addRemoteNotification(`🎙️ ${sender} memanggil Pantun Smart MC Diskomlekau!`, sender, 'success');
               }
+            } else if (data.type === 'THEME_UPDATE') {
+              const incomingTheme = (data.payload?.theme || data.theme) as CompactTheme;
+              if (incomingTheme && THEMES[incomingTheme]) {
+                lastThemeActionAtRef.current = Date.now();
+                setAppThemeState(incomingTheme);
+                try {
+                  localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                  document.documentElement.setAttribute('data-theme', incomingTheme);
+                } catch {}
+              }
             }
           } catch (err) {}
         };
@@ -1570,14 +1618,32 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 break;
               case 'THEME_UPDATE':
                 if (p.theme && THEMES[p.theme as CompactTheme]) {
+                  lastThemeActionAtRef.current = Date.now();
                   setAppThemeState(p.theme as CompactTheme);
                   try {
                     localStorage.setItem('diskomlekau_app_theme_v1', p.theme);
+                    document.documentElement.setAttribute('data-theme', p.theme);
                   } catch {}
                 }
                 break;
             }
           }
+        }
+
+        // 0c. Sinkronisasi fallback tema aktif dari serverRoom apabila pembaruan tema berasal dari perangkat remote
+        if (
+          Date.now() - lastThemeActionAtRef.current > 3000 &&
+          serverRoom.themeUpdatedAt > 0 &&
+          serverRoom.theme &&
+          THEMES[serverRoom.theme as CompactTheme] &&
+          serverRoom.theme !== appThemeRef.current
+        ) {
+          const syncedTheme = serverRoom.theme as CompactTheme;
+          setAppThemeState(syncedTheme);
+          try {
+            localStorage.setItem('diskomlekau_app_theme_v1', syncedTheme);
+            document.documentElement.setAttribute('data-theme', syncedTheme);
+          } catch {}
         }
 
         // 1. Gabungkan antrean baru dari /api/room-sync tanpa duplikat atau lagu yang sudah diproses
@@ -1890,9 +1956,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           case 'THEME_UPDATE': {
             const incomingTheme = (msg.payload?.theme || (msg as any).theme) as CompactTheme;
             if (incomingTheme && THEMES[incomingTheme]) {
+              lastThemeActionAtRef.current = Date.now();
               setAppThemeState(incomingTheme);
               try {
                 localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                document.documentElement.setAttribute('data-theme', incomingTheme);
               } catch {}
             }
             break;
@@ -3806,9 +3874,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 if (data.payload?.theme || data.theme) {
                   const newTheme = (data.payload?.theme || data.theme) as CompactTheme;
                   if (newTheme && newTheme in THEMES) {
+                    lastThemeActionAtRef.current = Date.now();
                     setAppThemeState(newTheme);
                     try {
                       localStorage.setItem('diskomlekau_app_theme_v1', newTheme);
+                      document.documentElement.setAttribute('data-theme', newTheme);
                     } catch {}
                     peerConnectionsRef.current.forEach((c) => {
                       if (c !== conn && c.open) {
@@ -3817,6 +3887,17 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                         } catch {}
                       }
                     });
+                    broadcastMessageRef.current?.('THEME_UPDATE', { theme: newTheme });
+                    fetch('/api/room-sync', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        roomId,
+                        action: 'THEME_UPDATE',
+                        theme: newTheme,
+                        payload: { theme: newTheme },
+                      }),
+                    }).catch(() => {});
                   }
                 }
                 break;

@@ -121,6 +121,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
     return 'militer';
   });
   const [showThemePicker, setShowThemePicker] = useState<boolean>(false);
+  const lastThemeActionAtRef = useRef<number>(0);
   const currentTheme = THEMES[appTheme] || THEMES.militer;
 
   const setMcSpeakingLock = useCallback((speaking: boolean) => {
@@ -475,7 +476,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               if (Array.isArray(data.room.juryVotes)) {
                 setJuryVotersList(data.room.juryVotes.map((v: any) => ({ juryName: v.juryName, score: v.score })));
               }
-              if (isValidTheme(data.room.theme)) {
+              if (Date.now() - lastThemeActionAtRef.current > 3000 && isValidTheme(data.room.theme)) {
                 setAppThemeState(data.room.theme);
                 try {
                   localStorage.setItem('diskomlekau_app_theme_v1', data.room.theme);
@@ -519,7 +520,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               if (typeof r.musicDelayMs === 'number') setTvMusicDelay(r.musicDelayMs);
               if (typeof r.musicVolume === 'number') setMusicVolume(r.musicVolume);
               if (typeof r.isMuted === 'boolean') setIsMusicMuted(r.isMuted);
-              if (isValidTheme(r.theme)) {
+              if (Date.now() - lastThemeActionAtRef.current > 3000 && isValidTheme(r.theme)) {
                 setAppThemeState(r.theme);
                 try {
                   localStorage.setItem('diskomlekau_app_theme_v1', r.theme);
@@ -683,6 +684,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
 
   const handleThemeChange = useCallback(
     (newTheme: CompactTheme) => {
+      lastThemeActionAtRef.current = Date.now();
       setAppThemeState(newTheme);
       try {
         localStorage.setItem('diskomlekau_app_theme_v1', newTheme);
@@ -693,19 +695,19 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
           window.dispatchEvent(new CustomEvent('diskomlekau-theme-change', { detail: newTheme }));
         }
         if (typeof BroadcastChannel !== 'undefined') {
-          const ch = new BroadcastChannel('karaoke_local_sync');
+          const ch = new BroadcastChannel(`karaoke_channel_${roomId}`);
           ch.postMessage({ type: 'THEME_UPDATE', roomId, payload: { theme: newTheme }, timestamp: Date.now() });
           ch.close();
         }
       } catch {}
 
       // 1. WebSocket broadcast
-      sendWsReliable('THEME_UPDATE', { theme: newTheme });
+      sendWsReliable('THEME_UPDATE', { theme: newTheme, senderName: singerNameRef.current });
 
       // 2. PeerJS DataConnection broadcast
-      sendPeerAction('THEME_UPDATE', { theme: newTheme });
+      sendPeerAction('THEME_UPDATE', { theme: newTheme, senderName: singerNameRef.current });
 
-      // 3. Vercel /api/room-sync & Express fallback
+      // 3. Vercel / Express /api/room-sync reliable command + broadcast
       fetch('/api/room-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -713,7 +715,9 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
           roomId,
           action: 'THEME_UPDATE',
           theme: newTheme,
-          senderId: clientId,
+          payload: { theme: newTheme, senderName: singerNameRef.current },
+          commandId: `theme-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          clientId,
           senderName: singerNameRef.current,
           timestamp: Date.now(),
         }),
@@ -751,7 +755,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       try {
-        channel = new BroadcastChannel('karaoke_local_sync');
+        channel = new BroadcastChannel(`karaoke_channel_${roomId}`);
         channel.onmessage = (ev) => {
           const msg = ev.data;
           if (msg?.roomId === roomId && msg?.type === 'THEME_UPDATE') {

@@ -40,6 +40,7 @@ interface ServerlessRoomState {
   musicDelayMs: number;
   juryVotes: any[];
   theme?: 'militer' | 'modern' | 'klasik' | 'merah_putih' | 'black';
+  themeUpdatedAt?: number;
   clients: Record<string, ServerlessClient>;
   pendingCommands: PendingSyncCommand[];
   version: number;
@@ -76,6 +77,7 @@ function getOrCreateServerlessRoom(rawRoomId?: string): ServerlessRoomState {
       musicDelayMs: 70,
       juryVotes: [],
       theme: 'militer',
+      themeUpdatedAt: 0,
       clients: {},
       pendingCommands: [],
       version: 1,
@@ -149,6 +151,7 @@ function serializeRoom(room: ServerlessRoomState) {
     musicDelayMs: room.musicDelayMs ?? 70,
     juryVotes: room.juryVotes,
     theme: room.theme || 'militer',
+    themeUpdatedAt: room.themeUpdatedAt || 0,
     clients: activeClients.map((c) => ({ id: c.id, name: c.name, role: c.role })),
     clientCount,
     pendingCommands: room.pendingCommands,
@@ -510,11 +513,12 @@ export default async function handler(req: any, res: any) {
           if (payload?.activeMcAnnouncement !== undefined) room.activeMcAnnouncement = payload.activeMcAnnouncement;
 
           if (
-            payload?.theme === 'militer' ||
-            payload?.theme === 'modern' ||
-            payload?.theme === 'klasik' ||
-            payload?.theme === 'merah_putih' ||
-            payload?.theme === 'black'
+            !room.themeUpdatedAt &&
+            (payload?.theme === 'militer' ||
+              payload?.theme === 'modern' ||
+              payload?.theme === 'klasik' ||
+              payload?.theme === 'merah_putih' ||
+              payload?.theme === 'black')
           ) {
             room.theme = payload.theme;
           }
@@ -541,8 +545,9 @@ export default async function handler(req: any, res: any) {
             newTheme === 'black'
           ) {
             room.theme = newTheme;
+            room.themeUpdatedAt = now;
             if (!payload?.fromMaster) {
-              pushCommand(room, 'THEME_UPDATE', { theme: newTheme }, cleanSinger, commandId);
+              pushCommand(room, 'THEME_UPDATE', { theme: newTheme, senderName: cleanSinger, themeUpdatedAt: now }, cleanSinger, commandId);
             }
             mutated = true;
           }

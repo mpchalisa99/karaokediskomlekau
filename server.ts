@@ -46,6 +46,7 @@ interface RoomState {
   musicVolume: number;
   isMuted: boolean;
   theme?: string;
+  themeUpdatedAt?: number;
 }
 
 // In-memory room repository
@@ -76,6 +77,7 @@ function getOrCreateRoom(roomId: string): RoomState {
       musicVolume: 100,
       isMuted: false,
       theme: 'militer',
+      themeUpdatedAt: 0,
     };
     rooms.set(cleanId, room);
   }
@@ -669,6 +671,8 @@ async function startServer() {
         musicDelayMs: room.musicDelayMs ?? 70,
         musicVolume: room.musicVolume ?? 100,
         isMuted: room.isMuted ?? false,
+        theme: room.theme || 'militer',
+        themeUpdatedAt: room.themeUpdatedAt || 0,
         clientCount: room.clients.size,
         clients: getRoomClientSummaries(room),
         juryVotes: Array.from(room.juryVotes.values()),
@@ -680,7 +684,7 @@ async function startServer() {
   // Master syncs current state to server
   app.post('/api/room/:roomId/sync', (req, res) => {
     const room = getOrCreateRoom(req.params.roomId);
-    const { currentSong, currentSinger, isPlaying, queue, history, musicDelayMs, musicVolume, isMuted } = req.body;
+    const { currentSong, currentSinger, isPlaying, queue, history, musicDelayMs, musicVolume, isMuted, theme } = req.body;
 
     if (currentSong !== undefined) room.currentSong = currentSong;
     if (currentSinger !== undefined) room.currentSinger = currentSinger;
@@ -690,6 +694,12 @@ async function startServer() {
     if (typeof musicDelayMs === 'number') room.musicDelayMs = musicDelayMs;
     if (typeof musicVolume === 'number') room.musicVolume = Math.max(0, Math.min(100, Math.round(musicVolume)));
     if (typeof isMuted === 'boolean') room.isMuted = isMuted;
+    if (
+      !room.themeUpdatedAt &&
+      (theme === 'militer' || theme === 'modern' || theme === 'klasik' || theme === 'merah_putih' || theme === 'black')
+    ) {
+      room.theme = theme;
+    }
     room.lastUpdated = Date.now();
 
     // Broadcast state update to all phones/clients
@@ -705,12 +715,14 @@ async function startServer() {
         musicDelayMs: room.musicDelayMs,
         musicVolume: room.musicVolume,
         isMuted: room.isMuted,
+        theme: room.theme || 'militer',
+        themeUpdatedAt: room.themeUpdatedAt || 0,
         clientCount: room.clients.size,
       },
       timestamp: Date.now(),
     });
 
-    res.json({ success: true, clientCount: room.clients.size, musicDelayMs: room.musicDelayMs, musicVolume: room.musicVolume, isMuted: room.isMuted });
+    res.json({ success: true, clientCount: room.clients.size, musicDelayMs: room.musicDelayMs, musicVolume: room.musicVolume, isMuted: room.isMuted, theme: room.theme || 'militer' });
   });
 
   // Client or Master adjusts TV music volume
@@ -852,6 +864,8 @@ async function startServer() {
         musicDelayMs: room.musicDelayMs ?? 70,
         musicVolume: room.musicVolume ?? 100,
         isMuted: room.isMuted ?? false,
+        theme: room.theme || 'militer',
+        themeUpdatedAt: room.themeUpdatedAt || 0,
         juryVotes: Array.from(room.juryVotes.values()),
         lastUpdated: room.lastUpdated,
       },
@@ -1284,6 +1298,8 @@ async function startServer() {
         musicDelayMs: room.musicDelayMs ?? 70,
         musicVolume: room.musicVolume ?? 100,
         isMuted: room.isMuted ?? false,
+        theme: room.theme || 'militer',
+        themeUpdatedAt: room.themeUpdatedAt || 0,
         clients: clientSummaries,
         clientCount,
         pendingCommands: room.pendingCommands,
@@ -1644,6 +1660,31 @@ async function startServer() {
         break;
       }
 
+      case 'THEME_UPDATE': {
+        const newTheme = body.theme || payload?.theme;
+        if (
+          newTheme === 'militer' ||
+          newTheme === 'modern' ||
+          newTheme === 'klasik' ||
+          newTheme === 'merah_putih' ||
+          newTheme === 'black'
+        ) {
+          room.theme = newTheme;
+          room.themeUpdatedAt = now;
+          room.lastUpdated = now;
+          if (!payload?.fromMaster) {
+            pushExpressCommand(room, 'THEME_UPDATE', { theme: newTheme, senderName: cleanSinger, themeUpdatedAt: now }, cleanSinger, commandId);
+          }
+          broadcastToRoom(room, {
+            type: 'THEME_UPDATE',
+            roomId: room.roomId,
+            payload: { theme: newTheme, senderName: cleanSinger, themeUpdatedAt: now },
+            timestamp: now,
+          });
+        }
+        break;
+      }
+
       case 'SYNC_STATE': {
         if (payload?.currentSong !== undefined) room.currentSong = payload.currentSong;
         if (payload?.currentSinger !== undefined) room.currentSinger = payload.currentSinger;
@@ -1654,6 +1695,16 @@ async function startServer() {
         if (typeof payload?.isMcSpeaking === 'boolean') room.isMcSpeaking = payload.isMcSpeaking;
         if (typeof payload?.isSmartMcVisible === 'boolean') room.isSmartMcVisible = payload.isSmartMcVisible;
         if (payload?.activeMcAnnouncement !== undefined) room.activeMcAnnouncement = payload.activeMcAnnouncement;
+        if (
+          !room.themeUpdatedAt &&
+          (payload?.theme === 'militer' ||
+            payload?.theme === 'modern' ||
+            payload?.theme === 'klasik' ||
+            payload?.theme === 'merah_putih' ||
+            payload?.theme === 'black')
+        ) {
+          room.theme = payload.theme;
+        }
         if (Array.isArray(payload?.queue)) {
           const incomingIds = new Set(payload.queue.map((q: any) => q?.queueId).filter(Boolean));
           const recentUnseenClientItems = room.queue.filter(
@@ -1682,6 +1733,8 @@ async function startServer() {
         musicDelayMs: room.musicDelayMs ?? 70,
         musicVolume: room.musicVolume ?? 100,
         isMuted: room.isMuted ?? false,
+        theme: room.theme || 'militer',
+        themeUpdatedAt: room.themeUpdatedAt || 0,
         clients: getRoomClientSummaries(room),
         clientCount: Math.max(1, room.clients.size),
         pendingCommands: room.pendingCommands,
@@ -1947,6 +2000,16 @@ async function startServer() {
               if (typeof msg.payload.musicDelayMs === 'number') room.musicDelayMs = msg.payload.musicDelayMs;
               if (typeof msg.payload.musicVolume === 'number') room.musicVolume = Math.max(0, Math.min(100, Math.round(msg.payload.musicVolume)));
               if (typeof msg.payload.isMuted === 'boolean') room.isMuted = msg.payload.isMuted;
+              if (
+                !room.themeUpdatedAt &&
+                (msg.payload.theme === 'militer' ||
+                  msg.payload.theme === 'modern' ||
+                  msg.payload.theme === 'klasik' ||
+                  msg.payload.theme === 'merah_putih' ||
+                  msg.payload.theme === 'black')
+              ) {
+                room.theme = msg.payload.theme;
+              }
               room.lastUpdated = Date.now();
 
               broadcastToRoom(
@@ -1961,6 +2024,8 @@ async function startServer() {
                     musicDelayMs: room.musicDelayMs,
                     musicVolume: room.musicVolume ?? 100,
                     isMuted: room.isMuted ?? false,
+                    theme: room.theme || 'militer',
+                    themeUpdatedAt: room.themeUpdatedAt || 0,
                     clientCount: room.clients.size,
                   },
                   timestamp: Date.now(),
@@ -2511,13 +2576,16 @@ async function startServer() {
               newTheme === 'merah_putih' ||
               newTheme === 'black'
             ) {
+              const now = Date.now();
               room.theme = newTheme;
-              room.lastUpdated = Date.now();
+              room.themeUpdatedAt = now;
+              room.lastUpdated = now;
+              pushExpressCommand(room, 'THEME_UPDATE', { theme: newTheme, senderName: singerName, themeUpdatedAt: now }, singerName);
               broadcastToRoom(room, {
                 type: 'THEME_UPDATE',
                 roomId: room.roomId,
-                payload: { theme: newTheme },
-                timestamp: Date.now(),
+                payload: { theme: newTheme, senderName: singerName, themeUpdatedAt: now },
+                timestamp: now,
               });
             }
             break;
