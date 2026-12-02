@@ -344,6 +344,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const blockedVideoIdsRef = useRef<Set<string>>(new Set());
   const replacingSongGuardRef = useRef<{ songId: string; at: number } | null>(null);
   const replacementChainCountRef = useRef<number>(0);
+  const songAutoPlayTimeoutRef = useRef<any>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -2406,38 +2407,57 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       currentSongRef.current = song;
       setCurrentSong(song);
       setTrackedCurrentSinger(sName);
-      setIsPlaying(true);
 
-      // Trigger immediate playback on playerRef and DOM iframes
-      try {
-        if (playerRef.current) {
-          if (!isMuted) {
-            playerRef.current.unMute?.();
-            playerRef.current.setVolume?.(audioVolume);
+      if (songAutoPlayTimeoutRef.current) {
+        clearTimeout(songAutoPlayTimeoutRef.current);
+        songAutoPlayTimeoutRef.current = null;
+      }
+
+      const triggerAutoPlay = () => {
+        setIsPlaying(true);
+        isPlayingRef.current = true;
+        try {
+          if (playerRef.current) {
+            if (!isMuted) {
+              playerRef.current.unMute?.();
+              playerRef.current.setVolume?.(audioVolume);
+            }
+            playerRef.current.playVideo?.();
           }
-          playerRef.current.playVideo?.();
-        }
-      } catch {}
+        } catch {}
 
-      try {
-        const iframes = document.querySelectorAll('iframe');
-        iframes.forEach((ifr) => {
-          try {
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: isMuted ? 'mute' : 'unMute', args: [] }),
-              '*'
-            );
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: 'setVolume', args: [audioVolume] }),
-              '*'
-            );
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-              '*'
-            );
-          } catch {}
-        });
-      } catch {}
+        try {
+          const iframes = document.querySelectorAll('iframe');
+          iframes.forEach((ifr) => {
+            try {
+              ifr.contentWindow?.postMessage(
+                JSON.stringify({ event: 'command', func: isMuted ? 'mute' : 'unMute', args: [] }),
+                '*'
+              );
+              ifr.contentWindow?.postMessage(
+                JSON.stringify({ event: 'command', func: 'setVolume', args: [audioVolume] }),
+                '*'
+              );
+              ifr.contentWindow?.postMessage(
+                JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                '*'
+              );
+            } catch {}
+          });
+        } catch {}
+      };
+
+      if (isCompactModeRef.current) {
+        setIsPlaying(true);
+        triggerAutoPlay();
+      } else {
+        // Preload video in paused state while Smart MC pantun plays
+        setIsPlaying(false);
+        // Fallback safety timeout (16s) in case pantun speech callback fails or is silent
+        songAutoPlayTimeoutRef.current = setTimeout(() => {
+          triggerAutoPlay();
+        }, 16000);
+      }
 
       broadcastMessage('PLAY_NOW', { song, singerName: sName });
       if (!isServerlessRef.current) {
@@ -2463,8 +2483,15 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           isSongStart: true,
           isManual: false,
           broadcast: true,
+          onSpeechEnd: () => {
+            if (songAutoPlayTimeoutRef.current) {
+              clearTimeout(songAutoPlayTimeoutRef.current);
+              songAutoPlayTimeoutRef.current = null;
+            }
+            triggerAutoPlay();
+          },
         });
-      }, 1200);
+      }, 300);
     },
     [currentSong, broadcastMessage, roomId, defaultSingerName, playerRef, isMuted, audioVolume, setTrackedCurrentSinger]
   );
