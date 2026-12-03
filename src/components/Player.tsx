@@ -272,16 +272,23 @@ export const Player: React.FC = () => {
 
     const interval = setInterval(() => {
       try {
-        const cur = internalPlayerRef.current.getCurrentTime?.();
-        const dur = internalPlayerRef.current.getDuration?.();
-        if (typeof cur === 'number' && cur > 0) {
-          notifyPlaybackTime(cur, dur);
+        const state = internalPlayerRef.current.getPlayerState?.();
+        if (state === 0) {
+          handlePlayerEnded();
+          return;
+        }
+        if (state === 1) {
+          const cur = internalPlayerRef.current.getCurrentTime?.();
+          const dur = internalPlayerRef.current.getDuration?.();
+          if (typeof cur === 'number' && cur > 0) {
+            notifyPlaybackTime(cur, typeof dur === 'number' && dur > 15 ? dur : undefined, true);
+          }
         }
       } catch (e) {}
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isPlaying, isPlayerReady, notifyPlaybackTime]);
+  }, [isPlaying, isPlayerReady, notifyPlaybackTime, handlePlayerEnded]);
 
   const nextInQueue = queue.length > 0 ? queue[0] : null;
 

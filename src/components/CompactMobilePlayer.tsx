@@ -79,6 +79,7 @@ const MemoizedCompactYouTubeTarget = React.memo(
 
 interface CompactVideoStageProps {
   videoId: string | null;
+  playbackNonce: number;
   songTitle: string;
   isPlaying: boolean;
   audioVolume: number;
@@ -86,7 +87,7 @@ interface CompactVideoStageProps {
   setIsPlaying: (playing: boolean) => void;
   handlePlayerEnded: () => void;
   replaceUnembeddableSong: (failedSong?: Song | null, errorCode?: number) => Promise<void>;
-  notifyPlaybackTime: (currentTime: number, totalDuration?: number) => void;
+  notifyPlaybackTime: (currentTime: number, totalDuration?: number, isRealPlayerTime?: boolean) => void;
   skipNextSong: () => void;
   playerRef: React.MutableRefObject<any>;
   currentSong: Song | null;
@@ -98,6 +99,7 @@ interface CompactVideoStageProps {
 const CompactVideoStage = React.memo<CompactVideoStageProps>(
   ({
     videoId,
+    playbackNonce,
     isPlaying,
     audioVolume,
     isMuted,
@@ -114,6 +116,10 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
   }) => {
     const internalPlayerRef = useRef<any>(null);
     const loadedVideoIdRef = useRef<string | null>(null);
+    const loadedPlaybackNonceRef = useRef<number>(playbackNonce);
+    const isTransitioningRef = useRef<boolean>(false);
+    const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const endPauseFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const currentSongRef = useRef<Song | null>(currentSong);
     const audioVolumeRef = useRef<number>(audioVolume);
     const isMutedRef = useRef<boolean>(isMuted);
@@ -122,12 +128,32 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     const notifyPlaybackTimeRef = useRef(notifyPlaybackTime);
     const setIsPlayingRef = useRef(setIsPlaying);
 
+    // Sinkronkan ref secara langsung saat render agar initPlayer & event listener tidak membaca nilai lama
+    currentSongRef.current = currentSong;
+    audioVolumeRef.current = audioVolume;
+    isMutedRef.current = isMuted;
+    handlePlayerEndedRef.current = handlePlayerEnded;
+    replaceUnembeddableSongRef.current = replaceUnembeddableSong;
+    notifyPlaybackTimeRef.current = notifyPlaybackTime;
+    setIsPlayingRef.current = setIsPlaying;
+
     const [isPlayerReady, setIsPlayerReady] = useState(false);
     const [playerError, setPlayerError] = useState<string | null>(null);
 
-    useEffect(() => {
-      currentSongRef.current = currentSong;
-    }, [currentSong]);
+    const beginTrackTransition = useCallback(() => {
+      isTransitioningRef.current = true;
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current);
+      }
+      if (endPauseFallbackTimerRef.current) {
+        clearTimeout(endPauseFallbackTimerRef.current);
+        endPauseFallbackTimerRef.current = null;
+      }
+      transitionTimerRef.current = setTimeout(() => {
+        isTransitioningRef.current = false;
+        transitionTimerRef.current = null;
+      }, 1800);
+    }, []);
     useEffect(() => {
       audioVolumeRef.current = audioVolume;
     }, [audioVolume]);
@@ -201,11 +227,59 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
                 }
               } catch {}
               if (event.data === 0) {
+                isTransitioningRef.current = false;
+                if (transitionTimerRef.current) {
+                  clearTimeout(transitionTimerRef.current);
+                  transitionTimerRef.current = null;
+                }
+                if (endPauseFallbackTimerRef.current) {
+                  clearTimeout(endPauseFallbackTimerRef.current);
+                  endPauseFallbackTimerRef.current = null;
+                }
                 handlePlayerEndedRef.current();
               } else if (event.data === 1) {
+                isTransitioningRef.current = false;
+                if (transitionTimerRef.current) {
+                  clearTimeout(transitionTimerRef.current);
+                  transitionTimerRef.current = null;
+                }
+                if (endPauseFallbackTimerRef.current) {
+                  clearTimeout(endPauseFallbackTimerRef.current);
+                  endPauseFallbackTimerRef.current = null;
+                }
                 setPlayerError(null);
                 setIsPlayingRef.current(true);
               } else if (event.data === 2) {
+                // Abaikan state PAUSED transien saat perpindahan lagu / replay
+                if (isTransitioningRef.current) {
+                  return;
+                }
+                // Di browser HP, YouTube sering mengirim PAUSED (2) sesaat di akhir video sebelum ENDED (0).
+                // Jangan set isPlaying=false atau memanggil pauseVideo() bila durasi sudah di ujung akhir lagu.
+                let cur = 0;
+                let dur = 0;
+                try {
+                  cur = Number(event.target?.getCurrentTime?.() || 0);
+                  dur = Number(event.target?.getDuration?.() || 0);
+                } catch {}
+                if (dur > 15 && cur >= dur - 1.0) {
+                  if (endPauseFallbackTimerRef.current) {
+                    clearTimeout(endPauseFallbackTimerRef.current);
+                  }
+                  endPauseFallbackTimerRef.current = setTimeout(() => {
+                    endPauseFallbackTimerRef.current = null;
+                    try {
+                      const p = internalPlayerRef.current;
+                      const st = p?.getPlayerState?.();
+                      const c = Number(p?.getCurrentTime?.() || 0);
+                      const d = Number(p?.getDuration?.() || 0);
+                      if (st === 0 || (st === 2 && d > 15 && c >= d - 1.0)) {
+                        handlePlayerEndedRef.current();
+                      }
+                    } catch {}
+                  }, 500);
+                  return;
+                }
                 setIsPlayingRef.current(false);
               }
             },
@@ -244,6 +318,14 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
       }
 
       return () => {
+        if (transitionTimerRef.current) {
+          clearTimeout(transitionTimerRef.current);
+          transitionTimerRef.current = null;
+        }
+        if (endPauseFallbackTimerRef.current) {
+          clearTimeout(endPauseFallbackTimerRef.current);
+          endPauseFallbackTimerRef.current = null;
+        }
         if (internalPlayerRef.current) {
           try {
             if (playerRef.current === internalPlayerRef.current) {
@@ -261,9 +343,15 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
       if (videoId) {
         setPlayerError(null);
         if (!internalPlayerRef.current) {
+          beginTrackTransition();
           initPlayer();
-        } else if (isPlayerReady && loadedVideoIdRef.current !== videoId) {
+        } else if (
+          isPlayerReady &&
+          (loadedVideoIdRef.current !== videoId || loadedPlaybackNonceRef.current !== playbackNonce)
+        ) {
+          beginTrackTransition();
           loadedVideoIdRef.current = videoId;
+          loadedPlaybackNonceRef.current = playbackNonce;
           try {
             internalPlayerRef.current.loadVideoById({ videoId, startSeconds: 0 });
             if (!isMutedRef.current) {
@@ -281,6 +369,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
         }
       } else {
         loadedVideoIdRef.current = null;
+        loadedPlaybackNonceRef.current = playbackNonce;
         setPlayerError(null);
         if (internalPlayerRef.current && isPlayerReady) {
           try {
@@ -288,7 +377,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
           } catch {}
         }
       }
-    }, [videoId, isPlayerReady, initPlayer]);
+    }, [videoId, playbackNonce, isPlayerReady, initPlayer, beginTrackTransition]);
 
     useEffect(() => {
       if (!internalPlayerRef.current || !isPlayerReady) return;
@@ -308,8 +397,13 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
         const state = internalPlayerRef.current.getPlayerState?.();
         if (isPlaying && state !== 1 && state !== 3) {
           internalPlayerRef.current.playVideo?.();
-        } else if (!isPlaying && state === 1) {
-          internalPlayerRef.current.pauseVideo?.();
+        } else if (!isPlaying && state === 1 && !isTransitioningRef.current) {
+          const cur = Number(internalPlayerRef.current.getCurrentTime?.() || 0);
+          const dur = Number(internalPlayerRef.current.getDuration?.() || 0);
+          // Jangan pause player jika sudah di ujung akhir lagu agar event ENDED tetap terpicu alami
+          if (!(dur > 15 && cur >= dur - 1.0)) {
+            internalPlayerRef.current.pauseVideo?.();
+          }
         }
       } catch {}
     }, [isPlaying, isPlayerReady]);
@@ -318,10 +412,21 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
       if (!isPlaying || !isPlayerReady || !internalPlayerRef.current) return;
       const timer = setInterval(() => {
         try {
-          const cur = internalPlayerRef.current?.getCurrentTime?.();
-          const dur = internalPlayerRef.current?.getDuration?.();
-          if (typeof cur === 'number' && cur > 0) {
-            notifyPlaybackTimeRef.current(cur, dur);
+          const p = internalPlayerRef.current;
+          if (!p) return;
+          const state = p.getPlayerState?.();
+          const cur = p.getCurrentTime?.();
+          const dur = p.getDuration?.();
+          if (state === 0) {
+            handlePlayerEndedRef.current();
+            return;
+          }
+          if (state === 2 && typeof cur === 'number' && typeof dur === 'number' && dur > 15 && cur >= dur - 1.0) {
+            handlePlayerEndedRef.current();
+            return;
+          }
+          if (state === 1 && typeof cur === 'number' && cur > 0) {
+            notifyPlaybackTimeRef.current(cur, typeof dur === 'number' && dur > 15 ? dur : undefined, true);
           }
         } catch {}
       }, 1000);
@@ -371,6 +476,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
   },
   (prev, next) =>
     prev.videoId === next.videoId &&
+    prev.playbackNonce === next.playbackNonce &&
     prev.songTitle === next.songTitle &&
     prev.isPlaying === next.isPlaying &&
     prev.audioVolume === next.audioVolume &&
@@ -421,6 +527,7 @@ export const CompactMobilePlayer: React.FC = () => {
     replaceUnembeddableSong,
     handlePlayerEnded,
     notifyPlaybackTime,
+    playbackNonce,
     playerRef,
     audioVolume,
     setAudioVolume,
@@ -839,6 +946,7 @@ export const CompactMobilePlayer: React.FC = () => {
             <div className="mx-auto flex h-full w-full max-w-2xl flex-col gap-3">
               <CompactVideoStage
                 videoId={currentSong?.id || null}
+                playbackNonce={playbackNonce}
                 songTitle={currentSong?.title || ''}
                 isPlaying={isPlaying}
                 audioVolume={audioVolume}
