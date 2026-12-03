@@ -26,6 +26,8 @@ import {
   Disc3,
   Palette,
   Headphones,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
 import { Song, SavedPlaylist, CompactTheme, THEMES } from '../types/karaoke';
@@ -48,6 +50,7 @@ import { compactBackgroundEngine } from '../utils/backgroundPlayback';
 
 const SLIDE_LABELS = ['Pemutar', 'Pilih Lagu', 'Antrean', 'Playlist'] as const;
 const BG_PLAYBACK_STORAGE_KEY = 'diskomlekau_compact_bg_play_v1';
+const POCKET_UNLOCK_HOLD_MS = 1600;
 
 declare global {
   interface Window {
@@ -767,6 +770,11 @@ export const CompactMobilePlayer: React.FC = () => {
     }
   });
   const explicitUserPauseRef = useRef<boolean>(false);
+  const [isPocketLocked, setIsPocketLocked] = useState<boolean>(false);
+  const [unlockProgress, setUnlockProgress] = useState<number>(0);
+  const [isHoldingUnlock, setIsHoldingUnlock] = useState<boolean>(false);
+  const unlockRafRef = useRef<number | null>(null);
+  const unlockStartAtRef = useRef<number>(0);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -894,25 +902,87 @@ export const CompactMobilePlayer: React.FC = () => {
     setIsDragging(false);
   }, []);
 
-  const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    if (target && target.closest('[data-no-swipe="true"]')) {
-      swipeLockRef.current = 'ignored';
-      touchStartRef.current = null;
-      return;
+  const stopUnlockHold = useCallback(() => {
+    if (unlockRafRef.current !== null) {
+      cancelAnimationFrame(unlockRafRef.current);
+      unlockRafRef.current = null;
     }
-    const touch = e.touches[0];
-    touchStartRef.current = {
-      x: touch.clientX,
-      y: touch.clientY,
-      time: Date.now(),
-    };
-    swipeLockRef.current = 'none';
+    setIsHoldingUnlock(false);
+    setUnlockProgress(0);
   }, []);
+
+  const startUnlockHold = useCallback(() => {
+    if (unlockRafRef.current !== null) {
+      cancelAnimationFrame(unlockRafRef.current);
+      unlockRafRef.current = null;
+    }
+    setIsHoldingUnlock(true);
+    unlockStartAtRef.current = performance.now();
+
+    const tick = (now: number) => {
+      const elapsed = now - unlockStartAtRef.current;
+      const pct = Math.min(100, (elapsed / POCKET_UNLOCK_HOLD_MS) * 100);
+      setUnlockProgress(pct);
+
+      if (pct >= 100) {
+        unlockRafRef.current = null;
+        setIsHoldingUnlock(false);
+        setUnlockProgress(0);
+        setIsPocketLocked(false);
+        try {
+          navigator.vibrate?.(35);
+        } catch {}
+        showToast('Layar Gelap dibuka');
+        return;
+      }
+      unlockRafRef.current = requestAnimationFrame(tick);
+    };
+
+    unlockRafRef.current = requestAnimationFrame(tick);
+  }, [showToast]);
+
+  useEffect(() => {
+    return () => {
+      if (unlockRafRef.current !== null) {
+        cancelAnimationFrame(unlockRafRef.current);
+        unlockRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleActivatePocketLock = () => {
+    if (backgroundPlaybackEnabled) {
+      compactBackgroundEngine.unlock();
+    }
+    stopUnlockHold();
+    setShowThemePicker(false);
+    setIsPocketLocked(true);
+  };
+
+  const handleTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (isPocketLocked) return;
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-no-swipe="true"]')) {
+        swipeLockRef.current = 'ignored';
+        touchStartRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      touchStartRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        time: Date.now(),
+      };
+      swipeLockRef.current = 'none';
+    },
+    [isPocketLocked]
+  );
 
   const handleTouchMove = useCallback(
     (e: React.TouchEvent<HTMLDivElement>) => {
+      if (isPocketLocked) return;
       if (!touchStartRef.current || swipeLockRef.current === 'ignored' || swipeLockRef.current === 'vertical') {
         return;
       }
@@ -1411,21 +1481,34 @@ export const CompactMobilePlayer: React.FC = () => {
                 </div>
 
                 <div className={`flex flex-wrap items-center justify-between gap-2 text-[11px] ${theme.subText} pt-0.5`}>
-                  <button
-                    type="button"
-                    data-no-swipe="true"
-                    onClick={handleToggleBackgroundPlayback}
-                    aria-pressed={backgroundPlaybackEnabled}
-                    title="Izinkan musik tetap berjalan saat aplikasi di latar atau layar ditutup"
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] whitespace-nowrap ${
-                      backgroundPlaybackEnabled
-                        ? `${theme.surfaceAlt} ${theme.borderAccent} ${theme.accent}`
-                        : `${theme.surface} ${theme.border} ${theme.subText}`
-                    }`}
-                  >
-                    <Headphones className="h-3.5 w-3.5 shrink-0" />
-                    <span>{backgroundPlaybackEnabled ? 'Putar Latar: Aktif' : 'Putar Latar: Mati'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-no-swipe="true"
+                      onClick={handleToggleBackgroundPlayback}
+                      aria-pressed={backgroundPlaybackEnabled}
+                      title="Izinkan musik tetap berjalan saat aplikasi di latar atau layar ditutup"
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] whitespace-nowrap ${
+                        backgroundPlaybackEnabled
+                          ? `${theme.surfaceAlt} ${theme.borderAccent} ${theme.accent}`
+                          : `${theme.surface} ${theme.border} ${theme.subText}`
+                      }`}
+                    >
+                      <Headphones className="h-3.5 w-3.5 shrink-0" />
+                      <span>{backgroundPlaybackEnabled ? 'Putar Latar: Aktif' : 'Putar Latar: Mati'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-no-swipe="true"
+                      onClick={handleActivatePocketLock}
+                      title="Gelapkan & kunci layar agar aman dimasukkan ke saku sementara musik tetap berjalan"
+                      className={`inline-flex items-center gap-1.5 rounded-xl border ${theme.border} ${theme.surface} px-2.5 py-1.5 text-[11px] font-bold ${theme.text} hover:opacity-90 transition active:scale-[0.98] whitespace-nowrap`}
+                    >
+                      <Lock className={`h-3.5 w-3.5 shrink-0 ${theme.accent}`} />
+                      <span>Layar Gelap</span>
+                    </button>
+                  </div>
 
                   <div className="flex items-center gap-3 ml-auto">
                     <span>Antrean: <strong className="tabular-nums">{queue.length}</strong></span>
@@ -2178,6 +2261,121 @@ export const CompactMobilePlayer: React.FC = () => {
           </button>
         </nav>
       </footer>
+
+      {/* Overlay Layar Gelap / Pocket Lock (menutupi penuh layar tanpa menghentikan pemutar YouTube) */}
+      {isPocketLocked && (
+        <div
+          data-no-swipe="true"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Layar Gelap Pocket Lock"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 bg-black touch-none flex flex-col items-center justify-between px-6 py-12 select-none"
+        >
+          <div className="flex flex-col items-center gap-2 text-center pt-4">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-white/45">
+              <Lock className="h-3 w-3" />
+              <span>Mode Saku / Layar Gelap</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-center text-center max-w-xs gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/35">
+              {currentSong ? (isPlaying ? 'Musik Tetap Berjalan' : 'Pemutar Dijeda') : 'Belum Ada Lagu'}
+            </p>
+            {currentSong && (
+              <>
+                <p className="text-sm font-bold text-white/55 line-clamp-2 leading-snug">
+                  {currentSong.title}
+                </p>
+                <p className="text-[11px] text-white/30 truncate max-w-full">
+                  {currentSong.channelTitle} · Antrean: {queue.length}
+                </p>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-col items-center gap-4 pb-4">
+            <button
+              type="button"
+              data-no-swipe="true"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                startUnlockHold();
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                stopUnlockHold();
+              }}
+              onPointerCancel={(e) => {
+                e.stopPropagation();
+                stopUnlockHold();
+              }}
+              onPointerLeave={(e) => {
+                e.stopPropagation();
+                stopUnlockHold();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label="Tekan dan tahan untuk membuka kunci layar gelap"
+              className="relative touch-none flex flex-col items-center gap-3 rounded-3xl border border-white/15 bg-white/[0.04] px-7 py-5 active:scale-[0.98] transition-transform focus:outline-none"
+            >
+              <div className="relative flex h-16 w-16 items-center justify-center">
+                <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r="28"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.12)"
+                    strokeWidth="4"
+                  />
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r="28"
+                    fill="none"
+                    stroke={theme.hexAccent}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray={175.93}
+                    strokeDashoffset={175.93 * (1 - unlockProgress / 100)}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex items-center justify-center">
+                  {isHoldingUnlock ? (
+                    <Unlock className="h-6 w-6 text-white/80" />
+                  ) : (
+                    <Lock className="h-6 w-6 text-white/55" />
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center gap-1.5 w-48">
+                <span className="text-xs font-bold tracking-wide text-white/75">
+                  {isHoldingUnlock ? 'Menahan... Buka Kunci' : 'Tahan 1,5 Detik Buka Kunci'}
+                </span>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-75"
+                    style={{
+                      width: `${unlockProgress}%`,
+                      backgroundColor: theme.hexAccent,
+                    }}
+                  />
+                </div>
+              </div>
+            </button>
+
+            <p className="text-[11px] text-white/25 text-center max-w-[240px]">
+              Sentuhan di layar diblokir agar aman saat HP masuk saku.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
