@@ -72,6 +72,7 @@ interface KaraokeContextType {
   // Player State
   isPlaying: boolean;
   setIsPlaying: (playing: boolean) => void;
+  setPlaybackPlaying: (playing: boolean, broadcast?: boolean) => void;
   togglePlayPause: (broadcast?: boolean) => void;
   audioVolume: number;
   setAudioVolume: (volume: number) => void;
@@ -1526,18 +1527,21 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   setCurrentSong(p.song);
                   setTrackedCurrentSinger(sender);
                   setIsPlaying(true);
-                  const startKey = `${p.song.id}-${sender}`;
-                  if (lastSongStartPantunKeyRef.current !== startKey) {
-                    lastSongStartPantunKeyRef.current = startKey;
-                    setTimeout(() => {
-                      triggerSmartMcRef.current({
-                        singerName: sender,
-                        songTitle: p.song.title,
-                        isSongStart: true,
-                        isManual: false,
-                        broadcast: true,
-                      });
-                    }, 1200);
+                  if (!isCompactModeRef.current) {
+                    const startKey = `${p.song.id}-${sender}`;
+                    if (lastSongStartPantunKeyRef.current !== startKey) {
+                      lastSongStartPantunKeyRef.current = startKey;
+                      setTimeout(() => {
+                        if (isCompactModeRef.current) return;
+                        triggerSmartMcRef.current({
+                          singerName: sender,
+                          songTitle: p.song.title,
+                          isSongStart: true,
+                          isManual: false,
+                          broadcast: true,
+                        });
+                      }, 1200);
+                    }
                   }
                 }
                 break;
@@ -1548,12 +1552,13 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   setCurrentSong(p.currentSong);
                   setTrackedCurrentSinger(p.currentSinger ?? null);
                   setIsPlaying(Boolean(p.currentSong));
-                  if (p.currentSong?.id) {
+                  if (p.currentSong?.id && !isCompactModeRef.current) {
                     const nextSinger = p.currentSinger || defaultSingerName;
                     const startKey = `${p.currentSong.id}-${nextSinger}`;
                     if (lastSongStartPantunKeyRef.current !== startKey) {
                       lastSongStartPantunKeyRef.current = startKey;
                       setTimeout(() => {
+                        if (isCompactModeRef.current) return;
                         triggerSmartMcRef.current({
                           singerName: nextSinger,
                           songTitle: p.currentSong.title,
@@ -2962,41 +2967,49 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     [addRemoteNotification, broadcastMessage, defaultSingerName, roomId, setTrackedCurrentSinger, skipNextSong]
   );
 
+  // Set explicit Play / Pause state synchronized across UI, MediaSession, and room
+  const setPlaybackPlaying = useCallback(
+    (playing: boolean, broadcast = true) => {
+      lastLocalActionTimeRef.current = Date.now();
+      isPlayingRef.current = playing;
+      if (playing) {
+        isPlayerEndedRef.current = false;
+        setIsPlayerEnded(false);
+      }
+      setIsPlaying(playing);
+
+      if (broadcast) {
+        broadcastMessage('TOGGLE_PAUSE', { isPlaying: playing });
+        fetch('/api/room-sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomId,
+            action: 'TOGGLE_PAUSE',
+            isPlaying: playing,
+            singerName: defaultSingerName,
+            payload: { isPlaying: playing, fromMaster: true },
+          }),
+        }).catch(() => {});
+        if (!isServerlessRef.current) {
+          fetch(`/api/room/${encodeURIComponent(roomId)}/toggle-pause`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ isPlaying: playing, senderName: defaultSingerName }),
+          }).catch(() => {});
+        }
+      }
+    },
+    [broadcastMessage, roomId, defaultSingerName]
+  );
+
   // Toggle Play / Pause synchronized across TV, Tablet, and Mobile
   const togglePlayPause = useCallback(
     (broadcast = true) => {
-      setIsPlaying((prev) => {
-        const next = !prev;
-        isPlayingRef.current = next;
-        if (next) {
-          isPlayerEndedRef.current = false;
-          setIsPlayerEnded(false);
-        }
-        if (broadcast) {
-          broadcastMessage('TOGGLE_PAUSE', { isPlaying: next });
-          fetch('/api/room-sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              roomId,
-              action: 'TOGGLE_PAUSE',
-              isPlaying: next,
-              singerName: defaultSingerName,
-              payload: { isPlaying: next, fromMaster: true },
-            }),
-          }).catch(() => {});
-          if (!isServerlessRef.current) {
-            fetch(`/api/room/${encodeURIComponent(roomId)}/toggle-pause`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ isPlaying: next, senderName: defaultSingerName }),
-            }).catch(() => {});
-          }
-        }
-        return next;
-      });
+      const next = !isPlayingRef.current;
+      setPlaybackPlaying(next, broadcast);
     },
-    [broadcastMessage, roomId, defaultSingerName]
+    [setPlaybackPlaying]
   );
 
   const generateScoreData = useCallback((song: Song, singer: string, nextItem?: QueueItem): SongScoreData => {
@@ -4205,6 +4218,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         playbackNonce,
         isPlaying,
         setIsPlaying,
+        setPlaybackPlaying,
         togglePlayPause,
         audioVolume,
         setAudioVolume,

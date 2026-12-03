@@ -25,6 +25,7 @@ import {
   FolderPlus,
   Disc3,
   Palette,
+  Headphones,
 } from 'lucide-react';
 import { useKaraoke } from '../context/KaraokeContext';
 import { Song, SavedPlaylist, CompactTheme, THEMES } from '../types/karaoke';
@@ -43,8 +44,10 @@ import {
   isFullScreenActive,
   addFullScreenChangeListener,
 } from '../utils/fullscreen';
+import { compactBackgroundEngine } from '../utils/backgroundPlayback';
 
 const SLIDE_LABELS = ['Pemutar', 'Pilih Lagu', 'Antrean', 'Playlist'] as const;
+const BG_PLAYBACK_STORAGE_KEY = 'diskomlekau_compact_bg_play_v1';
 
 declare global {
   interface Window {
@@ -84,6 +87,8 @@ interface CompactVideoStageProps {
   isPlaying: boolean;
   audioVolume: number;
   isMuted: boolean;
+  backgroundPlaybackEnabled: boolean;
+  explicitUserPauseRef: React.MutableRefObject<boolean>;
   setIsPlaying: (playing: boolean) => void;
   handlePlayerEnded: () => void;
   replaceUnembeddableSong: (failedSong?: Song | null, errorCode?: number) => Promise<void>;
@@ -103,6 +108,8 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     isPlaying,
     audioVolume,
     isMuted,
+    backgroundPlaybackEnabled,
+    explicitUserPauseRef,
     setIsPlaying,
     handlePlayerEnded,
     replaceUnembeddableSong,
@@ -120,6 +127,11 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     const isTransitioningRef = useRef<boolean>(false);
     const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const endPauseFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const bgResumeTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+    const lastHiddenTransitionAtRef = useRef<number>(0);
+    const lastBgNudgeAtRef = useRef<number>(0);
+    const isPlayingRef = useRef<boolean>(isPlaying);
+    const backgroundPlaybackEnabledRef = useRef<boolean>(backgroundPlaybackEnabled);
     const currentSongRef = useRef<Song | null>(currentSong);
     const audioVolumeRef = useRef<number>(audioVolume);
     const isMutedRef = useRef<boolean>(isMuted);
@@ -129,6 +141,8 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     const setIsPlayingRef = useRef(setIsPlaying);
 
     // Sinkronkan ref secara langsung saat render agar initPlayer & event listener tidak membaca nilai lama
+    isPlayingRef.current = isPlaying;
+    backgroundPlaybackEnabledRef.current = backgroundPlaybackEnabled;
     currentSongRef.current = currentSong;
     audioVolumeRef.current = audioVolume;
     isMutedRef.current = isMuted;
@@ -139,6 +153,64 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
 
     const [isPlayerReady, setIsPlayerReady] = useState(false);
     const [playerError, setPlayerError] = useState<string | null>(null);
+
+    const clearBgResumeTimers = useCallback(() => {
+      bgResumeTimersRef.current.forEach((t) => clearTimeout(t));
+      bgResumeTimersRef.current = [];
+    }, []);
+
+    const resumePlayerInBackground = useCallback(() => {
+      if (!backgroundPlaybackEnabledRef.current || explicitUserPauseRef.current || !isPlayingRef.current) {
+        return;
+      }
+      compactBackgroundEngine.reinforceIfPlaying();
+      try {
+        const p = internalPlayerRef.current;
+        if (p) {
+          const st = p.getPlayerState?.();
+          if (st !== 0 && st !== 1 && st !== 3) {
+            if (!isMutedRef.current) {
+              p.unMute?.();
+              p.setVolume?.(audioVolumeRef.current);
+            }
+            p.playVideo?.();
+          }
+        }
+      } catch {}
+
+      try {
+        const targetContainer = document.getElementById('compact-yt-iframe-target');
+        const iframe =
+          targetContainer?.tagName === 'IFRAME'
+            ? (targetContainer as HTMLIFrameElement)
+            : (targetContainer?.querySelector?.('iframe') as HTMLIFrameElement | null);
+        if (iframe?.contentWindow) {
+          iframe.contentWindow.postMessage(
+            JSON.stringify({ event: 'command', func: isMutedRef.current ? 'mute' : 'unMute', args: [] }),
+            '*'
+          );
+          iframe.contentWindow.postMessage(
+            JSON.stringify({ event: 'command', func: 'setVolume', args: [audioVolumeRef.current] }),
+            '*'
+          );
+          iframe.contentWindow.postMessage(
+            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+            '*'
+          );
+        }
+      } catch {}
+    }, [explicitUserPauseRef]);
+
+    const scheduleBgResumeRetries = useCallback(() => {
+      clearBgResumeTimers();
+      const delays = [40, 180, 500, 1100, 2200];
+      delays.forEach((delay) => {
+        const timer = setTimeout(() => {
+          resumePlayerInBackground();
+        }, delay);
+        bgResumeTimersRef.current.push(timer);
+      });
+    }, [clearBgResumeTimers, resumePlayerInBackground]);
 
     const beginTrackTransition = useCallback(() => {
       isTransitioningRef.current = true;
@@ -228,6 +300,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
               } catch {}
               if (event.data === 0) {
                 isTransitioningRef.current = false;
+                clearBgResumeTimers();
                 if (transitionTimerRef.current) {
                   clearTimeout(transitionTimerRef.current);
                   transitionTimerRef.current = null;
@@ -239,6 +312,8 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
                 handlePlayerEndedRef.current();
               } else if (event.data === 1) {
                 isTransitioningRef.current = false;
+                explicitUserPauseRef.current = false;
+                clearBgResumeTimers();
                 if (transitionTimerRef.current) {
                   clearTimeout(transitionTimerRef.current);
                   transitionTimerRef.current = null;
@@ -249,6 +324,9 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
                 }
                 setPlayerError(null);
                 setIsPlayingRef.current(true);
+                if (backgroundPlaybackEnabledRef.current) {
+                  compactBackgroundEngine.setPlaying(true);
+                }
               } else if (event.data === 2) {
                 // Abaikan state PAUSED transien saat perpindahan lagu / replay
                 if (isTransitioningRef.current) {
@@ -280,6 +358,25 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
                   }, 500);
                   return;
                 }
+
+                // Perisai Background & Layar Mati: cegah jeda paksa dari sistem ketika layar ditutup atau aplikasi di-minimize
+                const isBackgroundState =
+                  typeof document !== 'undefined' &&
+                  (document.hidden ||
+                    document.visibilityState === 'hidden' ||
+                    Date.now() - lastHiddenTransitionAtRef.current < 3500);
+                if (
+                  backgroundPlaybackEnabledRef.current &&
+                  !explicitUserPauseRef.current &&
+                  isPlayingRef.current &&
+                  isBackgroundState
+                ) {
+                  resumePlayerInBackground();
+                  scheduleBgResumeRetries();
+                  return;
+                }
+
+                explicitUserPauseRef.current = true;
                 setIsPlayingRef.current(false);
               }
             },
@@ -318,6 +415,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
       }
 
       return () => {
+        clearBgResumeTimers();
         if (transitionTimerRef.current) {
           clearTimeout(transitionTimerRef.current);
           transitionTimerRef.current = null;
@@ -337,7 +435,57 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
           loadedVideoIdRef.current = null;
         }
       };
-    }, [initPlayer, playerRef]);
+    }, [initPlayer, playerRef, clearBgResumeTimers]);
+
+    // Listener perubahan visibilitas layar / minimize agar musik tetap berjalan saat layar ditutup
+    useEffect(() => {
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') {
+          lastHiddenTransitionAtRef.current = Date.now();
+          if (
+            backgroundPlaybackEnabledRef.current &&
+            isPlayingRef.current &&
+            !explicitUserPauseRef.current
+          ) {
+            compactBackgroundEngine.reinforceIfPlaying();
+            try {
+              internalPlayerRef.current?.setPlaybackQuality?.('small');
+            } catch {}
+            resumePlayerInBackground();
+            scheduleBgResumeRetries();
+          }
+        } else if (document.visibilityState === 'visible') {
+          try {
+            internalPlayerRef.current?.setPlaybackQuality?.('medium');
+          } catch {}
+          if (isPlayingRef.current && !explicitUserPauseRef.current) {
+            resumePlayerInBackground();
+          }
+        }
+      };
+
+      const handlePageHideOrBlur = () => {
+        lastHiddenTransitionAtRef.current = Date.now();
+        if (
+          backgroundPlaybackEnabledRef.current &&
+          isPlayingRef.current &&
+          !explicitUserPauseRef.current
+        ) {
+          compactBackgroundEngine.reinforceIfPlaying();
+          resumePlayerInBackground();
+          scheduleBgResumeRetries();
+        }
+      };
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('pagehide', handlePageHideOrBlur);
+      window.addEventListener('blur', handlePageHideOrBlur);
+      return () => {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('pagehide', handlePageHideOrBlur);
+        window.removeEventListener('blur', handlePageHideOrBlur);
+      };
+    }, [resumePlayerInBackground, scheduleBgResumeRetries]);
 
     useEffect(() => {
       if (videoId) {
@@ -396,17 +544,20 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
       try {
         const state = internalPlayerRef.current.getPlayerState?.();
         if (isPlaying && state !== 1 && state !== 3) {
+          explicitUserPauseRef.current = false;
           internalPlayerRef.current.playVideo?.();
         } else if (!isPlaying && state === 1 && !isTransitioningRef.current) {
           const cur = Number(internalPlayerRef.current.getCurrentTime?.() || 0);
           const dur = Number(internalPlayerRef.current.getDuration?.() || 0);
           // Jangan pause player jika sudah di ujung akhir lagu agar event ENDED tetap terpicu alami
           if (!(dur > 15 && cur >= dur - 1.0)) {
+            explicitUserPauseRef.current = true;
+            clearBgResumeTimers();
             internalPlayerRef.current.pauseVideo?.();
           }
         }
       } catch {}
-    }, [isPlaying, isPlayerReady]);
+    }, [isPlaying, isPlayerReady, explicitUserPauseRef, clearBgResumeTimers]);
 
     useEffect(() => {
       if (!isPlaying || !isPlayerReady || !internalPlayerRef.current) return;
@@ -425,13 +576,30 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
             handlePlayerEndedRef.current();
             return;
           }
+          if (
+            backgroundPlaybackEnabledRef.current &&
+            !explicitUserPauseRef.current &&
+            (state === 2 || state === 5 || state === -1) &&
+            (document.hidden || Date.now() - lastHiddenTransitionAtRef.current < 3500)
+          ) {
+            const now = Date.now();
+            if (now - lastBgNudgeAtRef.current > 1800) {
+              lastBgNudgeAtRef.current = now;
+              resumePlayerInBackground();
+            }
+            return;
+          }
           if (state === 1 && typeof cur === 'number' && cur > 0) {
-            notifyPlaybackTimeRef.current(cur, typeof dur === 'number' && dur > 15 ? dur : undefined, true);
+            const validDur = typeof dur === 'number' && dur > 15 ? dur : undefined;
+            notifyPlaybackTimeRef.current(cur, validDur, true);
+            if (backgroundPlaybackEnabledRef.current) {
+              compactBackgroundEngine.updatePositionState(cur, validDur);
+            }
           }
         } catch {}
       }, 1000);
       return () => clearInterval(timer);
-    }, [isPlaying, isPlayerReady]);
+    }, [isPlaying, isPlayerReady, explicitUserPauseRef, resumePlayerInBackground]);
 
     return (
       <div
@@ -481,6 +649,7 @@ const CompactVideoStage = React.memo<CompactVideoStageProps>(
     prev.isPlaying === next.isPlaying &&
     prev.audioVolume === next.audioVolume &&
     prev.isMuted === next.isMuted &&
+    prev.backgroundPlaybackEnabled === next.backgroundPlaybackEnabled &&
     prev.theme === next.theme
 );
 
@@ -521,6 +690,7 @@ export const CompactMobilePlayer: React.FC = () => {
     queue,
     isPlaying,
     setIsPlaying,
+    setPlaybackPlaying,
     togglePlayPause,
     skipNextSong,
     replayCurrentSong,
@@ -588,6 +758,15 @@ export const CompactMobilePlayer: React.FC = () => {
   const [standalonePlaylistName, setStandalonePlaylistName] = useState<string>('');
 
   const [isStageFullscreen, setIsStageFullscreen] = useState<boolean>(false);
+  const [backgroundPlaybackEnabled, setBackgroundPlaybackEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(BG_PLAYBACK_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const explicitUserPauseRef = useRef<boolean>(false);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -596,6 +775,109 @@ export const CompactMobilePlayer: React.FC = () => {
     return addFullScreenChangeListener((isFull) => {
       setIsStageFullscreen(isFull);
     });
+  }, []);
+
+  // Buka kunci audio latar pada interaksi sentuh/klik pertama di Mode Compact
+  useEffect(() => {
+    if (!backgroundPlaybackEnabled) return;
+    const handleFirstUnlock = () => {
+      compactBackgroundEngine.unlock();
+    };
+    window.addEventListener('pointerdown', handleFirstUnlock, { passive: true, once: true });
+    window.addEventListener('touchstart', handleFirstUnlock, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstUnlock);
+      window.removeEventListener('touchstart', handleFirstUnlock);
+    };
+  }, [backgroundPlaybackEnabled]);
+
+  // Sinkronkan MediaSession metadata (layar kunci & notifikasi sistem HP) saat lagu berubah
+  useEffect(() => {
+    if (!backgroundPlaybackEnabled) {
+      compactBackgroundEngine.updateMetadata({ song: null });
+      return;
+    }
+    compactBackgroundEngine.updateMetadata({
+      song: currentSong,
+      singerName: currentSingerName || defaultSingerName,
+    });
+  }, [backgroundPlaybackEnabled, currentSong, currentSingerName, defaultSingerName]);
+
+  // Sinkronkan status keep-alive audio & playbackState MediaSession
+  useEffect(() => {
+    if (!backgroundPlaybackEnabled || !currentSong) {
+      compactBackgroundEngine.setPlaying(false);
+      return;
+    }
+    compactBackgroundEngine.setPlaying(isPlaying);
+  }, [backgroundPlaybackEnabled, isPlaying, currentSong]);
+
+  // Daftarkan kontrol Layar Kunci / Headphone / Notifikasi Sistem
+  useEffect(() => {
+    if (!backgroundPlaybackEnabled) {
+      compactBackgroundEngine.registerHandlers(null);
+      return;
+    }
+    compactBackgroundEngine.registerHandlers({
+      onPlay: () => {
+        explicitUserPauseRef.current = false;
+        compactBackgroundEngine.unlock();
+        setPlaybackPlaying(true, true);
+        compactBackgroundEngine.setPlaying(true);
+        try {
+          playerRef.current?.playVideo?.();
+        } catch {}
+      },
+      onPause: () => {
+        explicitUserPauseRef.current = true;
+        compactBackgroundEngine.setPlaying(false);
+        setPlaybackPlaying(false, true);
+        try {
+          playerRef.current?.pauseVideo?.();
+        } catch {}
+      },
+      onNextTrack: () => {
+        explicitUserPauseRef.current = false;
+        compactBackgroundEngine.unlock();
+        skipNextSong();
+      },
+      onPreviousTrack: () => {
+        explicitUserPauseRef.current = false;
+        compactBackgroundEngine.unlock();
+        replayCurrentSong();
+      },
+      onSeekTo: (seekTime) => {
+        try {
+          playerRef.current?.seekTo?.(seekTime, true);
+          const dur = playerRef.current?.getDuration?.();
+          compactBackgroundEngine.updatePositionState(seekTime, typeof dur === 'number' && dur > 15 ? dur : undefined);
+        } catch {}
+      },
+      onSeekBy: (offsetSeconds) => {
+        try {
+          const cur = Number(playerRef.current?.getCurrentTime?.() || 0);
+          const dur = Number(playerRef.current?.getDuration?.() || 0);
+          const target = Math.max(0, dur > 0 ? Math.min(dur, cur + offsetSeconds) : cur + offsetSeconds);
+          playerRef.current?.seekTo?.(target, true);
+          compactBackgroundEngine.updatePositionState(target, dur > 15 ? dur : undefined);
+        } catch {}
+      },
+      onStop: () => {
+        explicitUserPauseRef.current = true;
+        compactBackgroundEngine.setPlaying(false);
+        setPlaybackPlaying(false, true);
+        try {
+          playerRef.current?.pauseVideo?.();
+        } catch {}
+      },
+    });
+  }, [backgroundPlaybackEnabled, setPlaybackPlaying, skipNextSong, replayCurrentSong, playerRef]);
+
+  // Bersihkan engine background hanya saat keluar dari Mode Compact
+  useEffect(() => {
+    return () => {
+      compactBackgroundEngine.cleanup();
+    };
   }, []);
 
   const showToast = useCallback((message: string) => {
@@ -792,8 +1074,28 @@ export const CompactMobilePlayer: React.FC = () => {
 
   const handlePlayWholePlaylist = (playlist: SavedPlaylist) => {
     if (playlist.songs.length === 0) return;
+    explicitUserPauseRef.current = false;
+    if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
     playPlaylist(playlist.songs, true);
     showToast(`Memutar "${playlist.name}" (${playlist.songs.length} lagu)`);
+  };
+
+  const handleToggleBackgroundPlayback = () => {
+    const next = !backgroundPlaybackEnabled;
+    setBackgroundPlaybackEnabled(next);
+    try {
+      localStorage.setItem(BG_PLAYBACK_STORAGE_KEY, String(next));
+    } catch {}
+    if (next) {
+      compactBackgroundEngine.unlock();
+      if (isPlaying && currentSong) {
+        compactBackgroundEngine.setPlaying(true);
+      }
+      showToast('Putar di latar & layar mati AKTIF — musik tetap jalan saat layar ditutup');
+    } else {
+      compactBackgroundEngine.setPlaying(false);
+      showToast('Putar di latar dinonaktifkan');
+    }
   };
 
   const displayedSongs =
@@ -951,6 +1253,8 @@ export const CompactMobilePlayer: React.FC = () => {
                 isPlaying={isPlaying}
                 audioVolume={audioVolume}
                 isMuted={isMuted}
+                backgroundPlaybackEnabled={backgroundPlaybackEnabled}
+                explicitUserPauseRef={explicitUserPauseRef}
                 setIsPlaying={setIsPlaying}
                 handlePlayerEnded={handlePlayerEnded}
                 replaceUnembeddableSong={replaceUnembeddableSong}
@@ -999,7 +1303,11 @@ export const CompactMobilePlayer: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 py-1">
                   <button
                     type="button"
-                    onClick={replayCurrentSong}
+                    onClick={() => {
+                      explicitUserPauseRef.current = false;
+                      if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
+                      replayCurrentSong();
+                    }}
                     disabled={!currentSong}
                     aria-label="Replay lagu"
                     title="Ulangi Lagu"
@@ -1010,7 +1318,14 @@ export const CompactMobilePlayer: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => togglePlayPause()}
+                    onClick={() => {
+                      const nextPlaying = !isPlaying;
+                      explicitUserPauseRef.current = !nextPlaying;
+                      if (nextPlaying && backgroundPlaybackEnabled) {
+                        compactBackgroundEngine.unlock();
+                      }
+                      togglePlayPause();
+                    }}
                     disabled={!currentSong}
                     aria-label={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
                     title={isPlaying ? 'Jeda' : 'Putar'}
@@ -1025,7 +1340,11 @@ export const CompactMobilePlayer: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => skipNextSong()}
+                    onClick={() => {
+                      explicitUserPauseRef.current = false;
+                      if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
+                      skipNextSong();
+                    }}
                     disabled={!currentSong && queue.length === 0}
                     aria-label="Lagu berikutnya"
                     title="Lagu Berikutnya"
@@ -1091,15 +1410,33 @@ export const CompactMobilePlayer: React.FC = () => {
                   </span>
                 </div>
 
-                <div className={`flex items-center justify-between text-[11px] ${theme.subText} pt-0.5`}>
-                  <span>Antrean aktif: <strong className="tabular-nums">{queue.length}</strong> lagu</span>
+                <div className={`flex flex-wrap items-center justify-between gap-2 text-[11px] ${theme.subText} pt-0.5`}>
                   <button
                     type="button"
-                    onClick={() => goToSlide(1)}
-                    className={`font-bold ${theme.accent} hover:underline`}
+                    data-no-swipe="true"
+                    onClick={handleToggleBackgroundPlayback}
+                    aria-pressed={backgroundPlaybackEnabled}
+                    title="Izinkan musik tetap berjalan saat aplikasi di latar atau layar ditutup"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] whitespace-nowrap ${
+                      backgroundPlaybackEnabled
+                        ? `${theme.surfaceAlt} ${theme.borderAccent} ${theme.accent}`
+                        : `${theme.surface} ${theme.border} ${theme.subText}`
+                    }`}
                   >
-                    Pilih Lagu &rarr;
+                    <Headphones className="h-3.5 w-3.5 shrink-0" />
+                    <span>{backgroundPlaybackEnabled ? 'Putar Latar: Aktif' : 'Putar Latar: Mati'}</span>
                   </button>
+
+                  <div className="flex items-center gap-3 ml-auto">
+                    <span>Antrean: <strong className="tabular-nums">{queue.length}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => goToSlide(1)}
+                      className={`font-bold ${theme.accent} hover:underline whitespace-nowrap`}
+                    >
+                      Pilih Lagu &rarr;
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1250,6 +1587,8 @@ export const CompactMobilePlayer: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
+                              explicitUserPauseRef.current = false;
+                              if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
                               playSongNow(song, defaultSingerName);
                               showToast(`Memutar: ${song.title.slice(0, 32)}`);
                             }}
@@ -1357,6 +1696,8 @@ export const CompactMobilePlayer: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
+                              explicitUserPauseRef.current = false;
+                              if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
                               playSongNow(item.song, item.singerName || defaultSingerName);
                               removeFromQueue(item.queueId);
                               showToast(`Memutar sekarang: ${item.song.title.slice(0, 28)}`);
@@ -1620,6 +1961,8 @@ export const CompactMobilePlayer: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        explicitUserPauseRef.current = false;
+                                        if (backgroundPlaybackEnabled) compactBackgroundEngine.unlock();
                                         playSongNow(song, defaultSingerName);
                                         showToast(`Memutar: ${song.title.slice(0, 28)}`);
                                       }}
