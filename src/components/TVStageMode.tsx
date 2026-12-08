@@ -1757,8 +1757,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
         </div>
       </footer>
 
-      {/* Smart MC Diskomlekau Banner (HANYA muncul otomatis saat lagu ENDED / transisi antrean, atau dipicu manual dari HP) */}
-      <SmartMcBanner />
+      {/* Smart MC Diskomlekau Banner (terisolasi penuh via smartMcStore tanpa memicu re-render video) */}
+      <SmartMcBanner isTvMode />
     </div>
   );
 };

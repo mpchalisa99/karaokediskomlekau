@@ -55,6 +55,11 @@ export function updateSmartMcStore(patch: Partial<SmartMcViewState>): void {
     isSmartMcVisible: nextVisible,
     isMcSpeaking: nextSpeaking,
   };
+  if (typeof document !== 'undefined') {
+    try {
+      document.documentElement.classList.toggle('tv-pantun-active', Boolean(nextVisible && nextAnnouncement));
+    } catch {}
+  }
   emitChange();
 }
 

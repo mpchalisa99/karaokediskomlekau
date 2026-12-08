@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { useKaraoke } from '../context/KaraokeContext';
 import { useSmartMcViewState } from '../services/smartMcStore';
+import { isTizenBrowser } from '../services/smartMc';
 import {
   MC_WANITA_TNI_AU_BIRU_DATA_URL,
   MC_WANITA_TNI_AU_LORENG_DATA_URL,
 } from '../assets/mcCharacterAsset';
 import { McUniformType } from '../types/karaoke';
+
+interface SmartMcBannerProps {
+  isTvMode?: boolean;
+}
 
 /**
  * Fallback SVG Avatar MC Wanita TNI AU jika asset gambar utama gagal dimuat
@@ -18,26 +22,15 @@ const McWanitaSvgFallback: React.FC<{ uniform: McUniformType }> = ({ uniform }) 
       style={{ width: '100%', height: 'auto', display: 'block' }}
       aria-label={isBiru ? 'MC Wanita TNI AU Seragam Biru Langit' : 'MC Wanita TNI AU Seragam Loreng'}
     >
-      <defs>
-        <linearGradient id={isBiru ? 'mcBiruGrad' : 'mcLorengGrad'} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor={isBiru ? '#38bdf8' : '#3f6212'} />
-          <stop offset="50%" stopColor={isBiru ? '#0284c7' : '#14532d'} />
-          <stop offset="100%" stopColor={isBiru ? '#0369a1' : '#365314'} />
-        </linearGradient>
-        <linearGradient id="mcSkinGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#fde68a" />
-          <stop offset="100%" stopColor="#f5cba7" />
-        </linearGradient>
-      </defs>
       <ellipse
         cx="90"
         cy="120"
         rx="75"
         ry="90"
-        fill={isBiru ? 'rgba(56, 189, 248, 0.18)' : 'rgba(220, 38, 38, 0.18)'}
+        fill={isBiru ? '#0c4a6e' : '#14532d'}
       />
       <path d="M52,65 C52,32 128,32 128,65 L126,95 L54,95 Z" fill="#1e1b18" />
-      <ellipse cx="90" cy="68" rx="26" ry="30" fill="url(#mcSkinGrad)" />
+      <ellipse cx="90" cy="68" rx="26" ry="30" fill="#f5cba7" />
       <path d="M62,56 C70,40 112,38 122,56 C108,47 78,48 62,56 Z" fill="#171412" />
       <circle cx="80" cy="67" r="2.8" fill="#1c1917" />
       <circle cx="100" cy="67" r="2.8" fill="#1c1917" />
@@ -45,7 +38,7 @@ const McWanitaSvgFallback: React.FC<{ uniform: McUniformType }> = ({ uniform }) 
       <rect x="81" y="95" width="18" height="16" rx="5" fill="#f5cba7" />
       <path
         d="M38,218 L48,122 C52,110 70,106 90,106 C110,106 128,110 132,122 L142,218 Z"
-        fill={`url(#${isBiru ? 'mcBiruGrad' : 'mcLorengGrad'})`}
+        fill={isBiru ? '#0284c7' : '#365314'}
         stroke={isBiru ? '#7dd3fc' : '#84cc16'}
         strokeWidth="1.5"
       />
@@ -60,17 +53,15 @@ const McWanitaSvgFallback: React.FC<{ uniform: McUniformType }> = ({ uniform }) 
 };
 
 /**
- * Komponen Papan Pantun & Karakter MC Wanita TNI AU DISKOMLEKAU
- * Panel pantun hanya menampilkan teks Sampiran dan Isi Komando dengan ukuran font sangat besar dan jelas,
- * sementara karakter MC tampil bergantian antara Seragam Biru Langit dan Seragam Loreng di sisi kanan.
+ * Komponen Papan Pantun & Karakter MC Wanita TNI AU DISKOMLEKAU (Ultra-Ringan untuk Tizen OS).
+ * - Terisolasi TOTAL: TIDAK memanggil `useKaraoke()`, hanya subscribe ke `smartMcStore`.
+ *   Perubahan status pantun tidak memicu re-render pada pemutar video maupun komponen induk,
+ *   dan update sync/antrean/koneksi tidak memicu re-render papan pantun.
+ * - Tanpa animasi CSS berulang, tanpa backdrop-filter blur, tanpa box-shadow/drop-shadow berat.
+ * - Tanpa tombol pantun/play manual (tampil & hilang otomatis, lagu auto-play setelah pantun selesai).
  */
-export const SmartMcBanner: React.FC = () => {
-  const { isTvMode } = useKaraoke();
-  const {
-    activeMcAnnouncement,
-    isSmartMcVisible,
-    isMcSpeaking,
-  } = useSmartMcViewState();
+const SmartMcBannerComponent: React.FC<SmartMcBannerProps> = ({ isTvMode: isTvModeProp }) => {
+  const { activeMcAnnouncement, isSmartMcVisible, isMcSpeaking } = useSmartMcViewState();
 
   const [imgStage, setImgStage] = useState<'dataurl' | 'public' | 'svg'>('dataurl');
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -82,23 +73,23 @@ export const SmartMcBanner: React.FC = () => {
     const handleResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', handleResize);
 
-    // Pre-decode kedua aset MC satu kali di latar belakang agar tidak membebani main thread saat pantun muncul
-    const warmupTimer = setTimeout(() => {
-      try {
-        [MC_WANITA_TNI_AU_BIRU_DATA_URL, MC_WANITA_TNI_AU_LORENG_DATA_URL].forEach((src) => {
-          const img = new Image();
-          img.decoding = 'async';
-          img.src = src;
-          if (typeof img.decode === 'function') {
-            img.decode().catch(() => {});
-          }
-        });
-      } catch {}
-    }, 1800);
+    // Di non-Tizen pre-decode ringan; di Tizen OS hindari decode base64 ganda saat video baru mulai
+    let warmupTimer: ReturnType<typeof setTimeout> | null = null;
+    if (!isTizenBrowser()) {
+      warmupTimer = setTimeout(() => {
+        try {
+          [MC_WANITA_TNI_AU_BIRU_DATA_URL, MC_WANITA_TNI_AU_LORENG_DATA_URL].forEach((src) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = src;
+          });
+        } catch {}
+      }, 2500);
+    }
 
     return () => {
       window.removeEventListener('resize', handleResize);
-      clearTimeout(warmupTimer);
+      if (warmupTimer) clearTimeout(warmupTimer);
     };
   }, []);
 
@@ -110,8 +101,12 @@ export const SmartMcBanner: React.FC = () => {
 
   if (!isSmartMcVisible || !activeMcAnnouncement) return null;
 
-  const { pantunLines } = activeMcAnnouncement;
+  const isTvMode =
+    typeof isTvModeProp === 'boolean'
+      ? isTvModeProp
+      : typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode-active');
 
+  const { pantunLines } = activeMcAnnouncement;
   const sampiran1 = (activeMcAnnouncement.sampiran && activeMcAnnouncement.sampiran[0]) || pantunLines[0] || '';
   const sampiran2 = (activeMcAnnouncement.sampiran && activeMcAnnouncement.sampiran[1]) || pantunLines[1] || '';
   const isi1 = (activeMcAnnouncement.isi && activeMcAnnouncement.isi[0]) || pantunLines[2] || '';
@@ -124,12 +119,12 @@ export const SmartMcBanner: React.FC = () => {
 
   const isSmallMobile = viewportWidth < 560;
   const isCompactLayout = viewportWidth < 900;
-  const mcWidthPx = isSmallMobile ? 74 : isCompactLayout ? 130 : isTvMode ? 196 : 168;
+  const mcWidthPx = isSmallMobile ? 74 : isCompactLayout ? 130 : isTvMode ? 180 : 164;
 
   return (
     <aside
-      role="dialog"
-      aria-modal="true"
+      role="status"
+      aria-live="polite"
       aria-label="Papan Pantun Smart MC Diskomlekau"
       id="smart-mc-tv-card"
       style={
@@ -159,7 +154,6 @@ export const SmartMcBanner: React.FC = () => {
       }
     >
       <div
-        className="pantun-hud-enter"
         style={{
           width: '100%',
           display: 'flex',
@@ -169,37 +163,37 @@ export const SmartMcBanner: React.FC = () => {
           pointerEvents: 'none',
         }}
       >
-        {/* PANEL PANTUN RINGAN: Warna solid kontras tinggi tanpa blur/shadow berlapis */}
+        {/* PANEL PANTUN ULTRA-RINGAN: Warna solid kontras tinggi, nol blur, nol shadow, nol animasi */}
         <div
           style={{
             flex: '1 1 auto',
             minWidth: 0,
-            pointerEvents: 'auto',
+            pointerEvents: 'none',
             backgroundColor: '#54090e',
             border: '2px solid #ef4444',
-            borderRadius: '12px',
-            padding: isSmallMobile ? '11px 13px' : isCompactLayout ? '14px 18px' : '15px 30px 15px 24px',
+            borderRadius: '10px',
+            padding: isSmallMobile ? '10px 12px' : isCompactLayout ? '13px 16px' : '14px 26px 14px 22px',
             color: '#ffffff',
             boxSizing: 'border-box',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
             textAlign: 'center',
-            gap: isSmallMobile ? '6px' : '8px',
+            gap: isSmallMobile ? '5px' : '7px',
             wordWrap: 'break-word',
             overflowWrap: 'break-word',
           }}
         >
           {/* Sampiran Pantun */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <p
               style={{
                 margin: 0,
                 fontSize: isSmallMobile
-                  ? 'clamp(18px, 4.8vw, 23px)'
+                  ? '19px'
                   : isCompactLayout
-                  ? 'clamp(23px, 3vw, 30px)'
-                  : 'clamp(27px, 2.65vw, 37px)',
+                  ? '25px'
+                  : '32px',
                 fontWeight: 800,
                 color: '#ffffff',
                 lineHeight: 1.22,
@@ -211,10 +205,10 @@ export const SmartMcBanner: React.FC = () => {
               style={{
                 margin: 0,
                 fontSize: isSmallMobile
-                  ? 'clamp(18px, 4.8vw, 23px)'
+                  ? '19px'
                   : isCompactLayout
-                  ? 'clamp(23px, 3vw, 30px)'
-                  : 'clamp(27px, 2.65vw, 37px)',
+                  ? '25px'
+                  : '32px',
                 fontWeight: 800,
                 color: '#ffffff',
                 lineHeight: 1.22,
@@ -225,15 +219,15 @@ export const SmartMcBanner: React.FC = () => {
           </div>
 
           {/* Isi Komando */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <p
               style={{
                 margin: 0,
                 fontSize: isSmallMobile
-                  ? 'clamp(20px, 5.4vw, 26px)'
+                  ? '21px'
                   : isCompactLayout
-                  ? 'clamp(26px, 3.4vw, 34px)'
-                  : 'clamp(30px, 2.95vw, 42px)',
+                  ? '28px'
+                  : '36px',
                 fontWeight: 900,
                 color: '#fef08a',
                 lineHeight: 1.2,
@@ -245,10 +239,10 @@ export const SmartMcBanner: React.FC = () => {
               style={{
                 margin: 0,
                 fontSize: isSmallMobile
-                  ? 'clamp(20px, 5.4vw, 26px)'
+                  ? '21px'
                   : isCompactLayout
-                  ? 'clamp(26px, 3.4vw, 34px)'
-                  : 'clamp(30px, 2.95vw, 42px)',
+                  ? '28px'
+                  : '36px',
                 fontWeight: 900,
                 color: '#ffffff',
                 lineHeight: 1.2,
@@ -259,85 +253,89 @@ export const SmartMcBanner: React.FC = () => {
           </div>
         </div>
 
-      {/* KARAKTER MC WANITA TNI AU DI SISI KANAN PAPAN PANTUN (BERGANTIAN BIRU LANGIT <-> LORENG) */}
-      <div
-        style={{
-          width: `${mcWidthPx}px`,
-          flexShrink: 0,
-          marginLeft: isSmallMobile ? '4px' : '-20px',
-          marginBottom: '-2px',
-          position: 'relative',
-          zIndex: 2,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          pointerEvents: 'none',
-        }}
-      >
+        {/* KARAKTER MC WANITA TNI AU DI SISI KANAN PAPAN PANTUN (TANPA RE-MOUNT IMG & TANPA SHADOW) */}
         <div
           style={{
-            width: '100%',
+            width: `${mcWidthPx}px`,
+            flexShrink: 0,
+            marginLeft: isSmallMobile ? '4px' : '-18px',
+            marginBottom: '-2px',
+            position: 'relative',
+            zIndex: 2,
             display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            pointerEvents: 'none',
           }}
         >
-          {imgStage !== 'svg' ? (
-            <img
-              key={`${uniform}-${imgStage}`}
-              src={imgStage === 'dataurl' ? dataUrlSrc : publicFallbackSrc}
-              alt={isBiruUniform ? 'MC Wanita TNI AU Seragam Biru Langit' : 'MC Wanita TNI AU Seragam Loreng'}
-              decoding="async"
-              onError={() => {
-                setImgStage((prev) => (prev === 'dataurl' ? 'public' : 'svg'));
-              }}
+          <div
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+            }}
+          >
+            {imgStage !== 'svg' ? (
+              <img
+                src={imgStage === 'dataurl' ? dataUrlSrc : publicFallbackSrc}
+                alt={isBiruUniform ? 'MC Wanita TNI AU Seragam Biru Langit' : 'MC Wanita TNI AU Seragam Loreng'}
+                decoding="async"
+                onError={() => {
+                  setImgStage((prev) => (prev === 'dataurl' ? 'public' : 'svg'));
+                }}
+                style={{
+                  width: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  userSelect: 'none',
+                }}
+              />
+            ) : (
+              <McWanitaSvgFallback uniform={uniform} />
+            )}
+          </div>
+
+          {/* Label Ringan Status & Seragam MC (Statis, tanpa animasi) */}
+          <div
+            style={{
+              marginTop: isSmallMobile ? '-4px' : '-6px',
+              position: 'relative',
+              zIndex: 3,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: isSmallMobile ? '2px 6px' : '3px 8px',
+              borderRadius: '4px',
+              backgroundColor: isBiruUniform ? '#082f49' : '#052e16',
+              border: isBiruUniform ? '1px solid #38bdf8' : '1px solid #4ade80',
+              color: isBiruUniform ? '#e0f2fe' : '#dcfce7',
+              fontSize: isSmallMobile ? '8px' : isCompactLayout ? '9px' : '10px',
+              fontWeight: 900,
+              letterSpacing: '0.05em',
+              whiteSpace: 'nowrap',
+              textTransform: 'uppercase',
+            }}
+          >
+            <span
               style={{
-                width: '100%',
-                height: 'auto',
-                display: 'block',
-                userSelect: 'none',
+                width: isSmallMobile ? '5px' : '6px',
+                height: isSmallMobile ? '5px' : '6px',
+                borderRadius: '50%',
+                backgroundColor: isBiruUniform ? '#38bdf8' : isMcSpeaking ? '#fde047' : '#4ade80',
+                flexShrink: 0,
               }}
             />
-          ) : (
-            <McWanitaSvgFallback uniform={uniform} />
-          )}
+            <span>{mcLabelText}</span>
+          </div>
         </div>
-
-        {/* Indikator Kecil Status & Seragam MC */}
-        <div
-          style={{
-            marginTop: isSmallMobile ? '-4px' : '-8px',
-            position: 'relative',
-            zIndex: 3,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '5px',
-            padding: isSmallMobile ? '2px 6px' : '3px 9px',
-            borderRadius: '9999px',
-            backgroundColor: isBiruUniform ? '#082f49' : '#052e16',
-            border: isBiruUniform ? '1.5px solid #38bdf8' : '1.5px solid #4ade80',
-            color: isBiruUniform ? '#e0f2fe' : '#dcfce7',
-            fontSize: isSmallMobile ? '7.5px' : isCompactLayout ? '9px' : '10px',
-            fontWeight: 900,
-            letterSpacing: '0.06em',
-            whiteSpace: 'nowrap',
-            textTransform: 'uppercase',
-          }}
-        >
-          <span
-            style={{
-              width: isSmallMobile ? '5px' : '7px',
-              height: isSmallMobile ? '5px' : '7px',
-              borderRadius: '50%',
-              backgroundColor: isBiruUniform ? '#38bdf8' : isMcSpeaking ? '#fde047' : '#4ade80',
-              flexShrink: 0,
-            }}
-          />
-          <span>{mcLabelText}</span>
-        </div>
-      </div>
       </div>
     </aside>
   );
 };
+
+export const SmartMcBanner = React.memo(
+  SmartMcBannerComponent,
+  (prev, next) => prev.isTvMode === next.isTvMode
+);

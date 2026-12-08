@@ -695,29 +695,27 @@ body.tv-mode-active * {
 }
 
 /* =========================================================================
-   SMART MC WANITA TNI AU LIGHTWEIGHT HUD ENTRANCE (Zero Per-Frame Overhead)
+   SMART MC WANITA TNI AU ULTRA-LIGHTWEIGHT OVERLAY (Zero GPU Overhead Tizen)
    ========================================================================= */
-@keyframes pantunHudEnter {
-  0% {
-    transform: translate3d(0, 10px, 0);
-    opacity: 0;
-  }
-  100% {
-    transform: translate3d(0, 0, 0);
-    opacity: 1;
-  }
+#smart-mc-tv-card,
+#smart-mc-tv-card * {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  text-shadow: none !important;
 }
 
 .pantun-hud-enter {
-  animation: pantunHudEnter 180ms ease-out forwards;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
+  animation: none !important;
+  transform: none !important;
+  opacity: 1 !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pantun-hud-enter {
-    animation: none !important;
-    transform: none !important;
-    opacity: 1 !important;
-  }
+/* Hentikan sementara scrolling marquee TV saat papan pantun aktif agar CPU/GPU Tizen fokus dekode video & audio */
+html.tv-pantun-active .animate-marquee-tv {
+  animation-play-state: paused !important;
 }
+

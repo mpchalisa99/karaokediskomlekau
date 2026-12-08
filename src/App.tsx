@@ -117,8 +117,8 @@ function MasterKaraokeApp() {
       {/* Scoring Evaluation Modal (Shows when song ends or on demand) */}
       <SongScoreModal />
 
-      {/* Smart MC Diskomlekau Pantun & Speech Synthesis Banner */}
-      <SmartMcBanner />
+      {/* Smart MC Diskomlekau Pantun Banner (terisolasi penuh via smartMcStore) */}
+      <SmartMcBanner isTvMode={false} />
     </div>
   );
 }

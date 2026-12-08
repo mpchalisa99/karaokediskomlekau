@@ -78,6 +78,11 @@ export const Player: React.FC = () => {
     replaceUnembeddableSongRef.current = replaceUnembeddableSong;
   }, [replaceUnembeddableSong]);
 
+  const isPlayingRef = useRef(isPlaying);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
 
@@ -118,17 +123,19 @@ export const Player: React.FC = () => {
     };
   }, [playerRef]);
 
-  // Initialize YT.Player
+  // Initialize YT.Player sekali saja tanpa parameter vq=medium agar buffer Tizen/browser tidak ter-flush
   const initPlayer = useCallback(() => {
-    if (!window.YT || !window.YT.Player || internalPlayerRef.current || !currentSong?.id) return;
+    const targetSongId = currentSongRef.current?.id;
+    if (!window.YT || !window.YT.Player || internalPlayerRef.current || !targetSongId) return;
 
     try {
-      const playerInstance = new window.YT.Player('karaoke-yt-iframe-target', {
+      const initialAutoplay = isPlayingRef.current ? 1 : 0;
+      new window.YT.Player('karaoke-yt-iframe-target', {
         height: '100%',
         width: '100%',
-        videoId: currentSong.id,
+        videoId: targetSongId,
         playerVars: {
-          autoplay: 1,
+          autoplay: initialAutoplay,
           controls: 1,
           rel: 0,
           modestbranding: 1,
@@ -137,7 +144,6 @@ export const Player: React.FC = () => {
           enablejsapi: 1,
           cc_load_policy: 0,
           iv_load_policy: 3,
-          vq: 'medium',
           wmode: 'opaque',
           origin: window.location.origin,
         },
@@ -146,7 +152,7 @@ export const Player: React.FC = () => {
             setIsPlayerReady(true);
             playerRef.current = event.target;
             internalPlayerRef.current = event.target;
-            loadedVideoIdRef.current = currentSongRef.current?.id || null;
+            loadedVideoIdRef.current = currentSongRef.current?.id || targetSongId;
             try {
               if (event.target && typeof event.target.unloadModule === 'function') {
                 event.target.unloadModule('captions');
@@ -158,24 +164,26 @@ export const Player: React.FC = () => {
                 event.target.unMute();
                 event.target.setVolume(audioVolumeRef.current);
               }
-              event.target.playVideo();
-              setIsPlaying(true);
+              if (isPlayingRef.current) {
+                const st = event.target.getPlayerState?.();
+                if (st !== 1 && st !== 3) {
+                  event.target.playVideo();
+                }
+              }
             } catch {}
           },
           onStateChange: (event: any) => {
-            try {
-              if (event.target && typeof event.target.unloadModule === 'function') {
-                event.target.unloadModule('captions');
-                event.target.unloadModule('cc');
-              }
-            } catch {}
             if (event.data === 0) {
               handlePlayerEnded();
             } else if (event.data === 1) {
               setPlayerError(null);
-              setIsPlaying(true);
+              if (!isPlayingRef.current) {
+                setIsPlaying(true);
+              }
             } else if (event.data === 2) {
-              setIsPlaying(false);
+              if (isPlayingRef.current) {
+                setIsPlaying(false);
+              }
             }
           },
           onError: (event: any) => {
@@ -195,9 +203,9 @@ export const Player: React.FC = () => {
     } catch (err) {
       console.error('Error instantiating YT player:', err);
     }
-  }, [currentSong?.id, handlePlayerEnded, setIsPlaying, playerRef]);
+  }, [handlePlayerEnded, setIsPlaying, playerRef]);
 
-  // Load new video ONLY when currentSong.id changes (tidak reload saat volume/mute berubah)
+  // Load atau cue video HANYA ketika currentSong.id benar-benar berubah (tidak pernah reload ulang video yang sama)
   useEffect(() => {
     if (currentSong?.id) {
       setPlayerError(null);
@@ -206,21 +214,38 @@ export const Player: React.FC = () => {
       } else if (isPlayerReady && loadedVideoIdRef.current !== currentSong.id) {
         loadedVideoIdRef.current = currentSong.id;
         try {
-          internalPlayerRef.current.loadVideoById({
-            videoId: currentSong.id,
-            startSeconds: 0,
-          });
           if (!isMutedRef.current) {
             internalPlayerRef.current.unMute?.();
             internalPlayerRef.current.setVolume?.(audioVolumeRef.current);
           }
-          internalPlayerRef.current.playVideo?.();
-          setIsPlaying(true);
-        } catch (e) {
+          if (isPlayingRef.current) {
+            // loadVideoById otomatis memutar video tanpa perlu memanggil playVideo() ganda
+            internalPlayerRef.current.loadVideoById({
+              videoId: currentSong.id,
+              startSeconds: 0,
+            });
+          } else {
+            // Saat pantun Smart MC sedang dibacakan, cue video agar tidak rebutan decoder audio
+            if (typeof internalPlayerRef.current.cueVideoById === 'function') {
+              internalPlayerRef.current.cueVideoById({
+                videoId: currentSong.id,
+                startSeconds: 0,
+              });
+            } else {
+              internalPlayerRef.current.loadVideoById({
+                videoId: currentSong.id,
+                startSeconds: 0,
+              });
+              internalPlayerRef.current.pauseVideo?.();
+            }
+          }
+        } catch {
           try {
-            internalPlayerRef.current.loadVideoById(currentSong.id);
-            internalPlayerRef.current.playVideo?.();
-            setIsPlaying(true);
+            if (isPlayingRef.current) {
+              internalPlayerRef.current.loadVideoById(currentSong.id);
+            } else {
+              internalPlayerRef.current.cueVideoById?.(currentSong.id);
+            }
           } catch {}
         }
       }
@@ -233,7 +258,7 @@ export const Player: React.FC = () => {
         } catch {}
       }
     }
-  }, [currentSong?.id, isPlayerReady, setIsPlaying, initPlayer]);
+  }, [currentSong?.id, isPlayerReady, initPlayer]);
 
   // Sync volume with player
   useEffect(() => {

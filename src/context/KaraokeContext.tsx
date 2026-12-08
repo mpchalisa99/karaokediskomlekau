@@ -21,6 +21,10 @@ import {
   unlockSmartMcAudio,
   isSmartMcPlaying,
   calculateSmartMcDisplayDurationMs,
+  schedulePantunPrefetch,
+  getCachedSongPantun,
+  cancelPantunPrefetch,
+  isTizenBrowser,
 } from '../services/smartMc';
 import {
   getSmartMcSnapshot,
@@ -114,6 +118,7 @@ interface KaraokeContextType {
   setIsSmartMcVisible: (visible: boolean) => void;
   isPlayerEnded: boolean;
   triggerSmartMc: (options?: {
+    songId?: string;
     singerName?: string;
     songTitle?: string;
     score?: number | null;
@@ -422,7 +427,121 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   const replacingSongGuardRef = useRef<{ songId: string; at: number } | null>(null);
   const replacementChainCountRef = useRef<number>(0);
   const songAutoPlayTimeoutRef = useRef<any>(null);
+  const songStartPantunTimerRef = useRef<any>(null);
+  const pendingAutoPlayCallbackRef = useRef<(() => void) | null>(null);
+  const currentScoreDataRef = useRef<SongScoreData | null>(currentScoreData);
+  const juryVotesRef = useRef<JuryVote[]>([]);
+  const defaultSingerNameRef = useRef<string>(defaultSingerName);
   const broadcastMessageRef = useRef<(type: WebSocketMessage['type'], payload?: any) => void>(() => {});
+
+  useEffect(() => {
+    currentScoreDataRef.current = currentScoreData;
+  }, [currentScoreData]);
+
+  useEffect(() => {
+    defaultSingerNameRef.current = defaultSingerName;
+  }, [defaultSingerName]);
+
+  // Helper tunggal untuk memulai lagu dengan aman:
+  // - Di Mode Compact: langsung putar tanpa pantun.
+  // - Di Mode TV / Master: tahan video (autoplay=0 / cue) selama pantun dibacakan agar tidak rebutan decoder
+  //   di Samsung Smart TV (Tizen OS), lalu auto-play TEPAT SEKALI setelah pantun selesai + fallback timer aman.
+  const launchSongWithSmartMc = useCallback(
+    (song: Song, singerName: string, options?: { broadcastPantun?: boolean; delayMs?: number }) => {
+      if (songAutoPlayTimeoutRef.current) {
+        clearTimeout(songAutoPlayTimeoutRef.current);
+        songAutoPlayTimeoutRef.current = null;
+      }
+      if (songStartPantunTimerRef.current) {
+        clearTimeout(songStartPantunTimerRef.current);
+        songStartPantunTimerRef.current = null;
+      }
+      pendingAutoPlayCallbackRef.current = null;
+
+      let autoPlayTriggered = false;
+      const targetSongId = song.id;
+
+      const triggerAutoPlayOnce = () => {
+        if (autoPlayTriggered) return;
+        autoPlayTriggered = true;
+        if (songAutoPlayTimeoutRef.current) {
+          clearTimeout(songAutoPlayTimeoutRef.current);
+          songAutoPlayTimeoutRef.current = null;
+        }
+        if (pendingAutoPlayCallbackRef.current === triggerAutoPlayOnce) {
+          pendingAutoPlayCallbackRef.current = null;
+        }
+        // Pastikan lagu belum berganti ke lagu lain
+        if (currentSongRef.current?.id !== targetSongId) return;
+
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+
+        // Hanya panggil playVideo langsung pada YT.Player jika belum playing (1) / buffering (3)
+        // (Untuk TV iframe, MemoizedTvYouTubeEmbed menangani 1x postMessage playVideo secara terdeduplikasi)
+        try {
+          if (playerRef.current && typeof playerRef.current.getPlayerState === 'function') {
+            const st = playerRef.current.getPlayerState();
+            if (!isMutedRef.current) {
+              playerRef.current.unMute?.();
+              playerRef.current.setVolume?.(audioVolumeRef.current);
+            }
+            if (st !== 1 && st !== 3) {
+              playerRef.current.playVideo?.();
+            }
+          }
+        } catch {}
+      };
+
+      if (isCompactModeRef.current) {
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        return;
+      }
+
+      const startKey = `${song.id}-${singerName}`;
+      if (lastSongStartPantunKeyRef.current === startKey) {
+        // Pantun awal untuk lagu+penyanyi ini sudah dijadwalkan/diputar; langsung izinkan video jalan
+        triggerAutoPlayOnce();
+        return;
+      }
+      lastSongStartPantunKeyRef.current = startKey;
+
+      // Preload video dalam kondisi paused/cued selama pantun berlangsung agar bebas buffering di Tizen OS
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      pendingAutoPlayCallbackRef.current = triggerAutoPlayOnce;
+
+      // Fallback safety timeout agar lagu SELALU auto-play meski audio pantun gagal/senyap
+      const fallbackMs = isTizenBrowser() ? 15000 : 18000;
+      songAutoPlayTimeoutRef.current = setTimeout(() => {
+        triggerAutoPlayOnce();
+      }, fallbackMs);
+
+      const startDelay = options?.delayMs ?? (isTizenBrowser() ? 220 : 280);
+      songStartPantunTimerRef.current = setTimeout(() => {
+        songStartPantunTimerRef.current = null;
+        if (isCompactModeRef.current || currentSongRef.current?.id !== targetSongId) {
+          triggerAutoPlayOnce();
+          return;
+        }
+        triggerSmartMcRef.current({
+          songId: song.id,
+          singerName,
+          songTitle: song.title,
+          isSongStart: true,
+          isManual: false,
+          broadcast: options?.broadcastPantun ?? true,
+          onSpeechEnd: () => {
+            triggerAutoPlayOnce();
+          },
+        });
+      }, startDelay);
+    },
+    [playerRef]
+  );
+  const launchSongWithSmartMcRef = useRef(launchSongWithSmartMc);
+  launchSongWithSmartMcRef.current = launchSongWithSmartMc;
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -565,6 +684,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
   // Dewan Juri Prajurit (Multi-Client Collaborative Scoring)
   const [juryVotes, setJuryVotes] = useState<JuryVote[]>([]);
+  useEffect(() => {
+    juryVotesRef.current = juryVotes;
+  }, [juryVotes]);
 
   // Reset jury votes and close any open score modal on song change
   useEffect(() => {
@@ -1082,21 +1204,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   currentSongRef.current = data.payload.song;
                   setCurrentSong(data.payload.song);
                   setTrackedCurrentSinger(sender);
-                  setIsPlaying(true);
                   addRemoteNotification(`📱 ${sender} mengganti lagu: "${data.payload.song.title.slice(0, 30)}..."`, sender, 'info');
-                  const startKey = `${data.payload.song.id}-${sender}`;
-                  if (lastSongStartPantunKeyRef.current !== startKey) {
-                    lastSongStartPantunKeyRef.current = startKey;
-                    setTimeout(() => {
-                      triggerSmartMcRef.current({
-                        singerName: sender,
-                        songTitle: data.payload.song.title,
-                        isSongStart: true,
-                        isManual: false,
-                        broadcast: true,
-                      });
-                    }, 1200);
-                  }
+                  launchSongWithSmartMcRef.current(data.payload.song, sender, { broadcastPantun: true });
                 }
                 break;
               }
@@ -1509,7 +1618,26 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           applyServerClients(serverRoom.clients);
         }
         if (Array.isArray(serverRoom.juryVotes) && serverRoom.juryVotes.length > 0) {
-          setJuryVotes(serverRoom.juryVotes);
+          setJuryVotes((prev) => {
+            if (prev.length === serverRoom.juryVotes.length) {
+              let same = true;
+              for (let i = 0; i < prev.length; i += 1) {
+                const a = prev[i];
+                const b = serverRoom.juryVotes[i];
+                if (
+                  a?.clientId !== b?.clientId ||
+                  a?.score !== b?.score ||
+                  a?.songId !== b?.songId ||
+                  a?.submittedAt !== b?.submittedAt
+                ) {
+                  same = false;
+                  break;
+                }
+              }
+              if (same) return prev;
+            }
+            return serverRoom.juryVotes;
+          });
         }
 
         // 0b. Jalankan antrean perintah remote dari HP (Pause/Play, Skip, Volume, Reorder, SoundFX, Delay, PlayNow)
@@ -1526,23 +1654,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   currentSongRef.current = p.song;
                   setCurrentSong(p.song);
                   setTrackedCurrentSinger(sender);
-                  setIsPlaying(true);
-                  if (!isCompactModeRef.current) {
-                    const startKey = `${p.song.id}-${sender}`;
-                    if (lastSongStartPantunKeyRef.current !== startKey) {
-                      lastSongStartPantunKeyRef.current = startKey;
-                      setTimeout(() => {
-                        if (isCompactModeRef.current) return;
-                        triggerSmartMcRef.current({
-                          singerName: sender,
-                          songTitle: p.song.title,
-                          isSongStart: true,
-                          isManual: false,
-                          broadcast: true,
-                        });
-                      }, 1200);
-                    }
-                  }
+                  launchSongWithSmartMcRef.current(p.song, sender, { broadcastPantun: true });
                 }
                 break;
               case 'SKIP_NEXT':
@@ -1551,23 +1663,12 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   currentSongRef.current = p.currentSong;
                   setCurrentSong(p.currentSong);
                   setTrackedCurrentSinger(p.currentSinger ?? null);
-                  setIsPlaying(Boolean(p.currentSong));
-                  if (p.currentSong?.id && !isCompactModeRef.current) {
+                  if (p.currentSong?.id) {
                     const nextSinger = p.currentSinger || defaultSingerName;
-                    const startKey = `${p.currentSong.id}-${nextSinger}`;
-                    if (lastSongStartPantunKeyRef.current !== startKey) {
-                      lastSongStartPantunKeyRef.current = startKey;
-                      setTimeout(() => {
-                        if (isCompactModeRef.current) return;
-                        triggerSmartMcRef.current({
-                          singerName: nextSinger,
-                          songTitle: p.currentSong.title,
-                          isSongStart: true,
-                          isManual: false,
-                          broadcast: true,
-                        });
-                      }, 1200);
-                    }
+                    launchSongWithSmartMcRef.current(p.currentSong, nextSinger, { broadcastPantun: true });
+                  } else {
+                    isPlayingRef.current = false;
+                    setIsPlaying(false);
                   }
                 }
                 if (Array.isArray(p.queue)) {
@@ -1680,7 +1781,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               currentSongRef.current = firstItem.song;
               setCurrentSong(firstItem.song);
               setTrackedCurrentSinger(firstSinger);
-              setIsPlaying(true);
 
               if (restItems.length > 0) {
                 setQueue((prev) => {
@@ -1721,19 +1821,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 'success'
               );
 
-              const startKey = `${firstItem.song.id}-${firstSinger}`;
-              if (lastSongStartPantunKeyRef.current !== startKey) {
-                lastSongStartPantunKeyRef.current = startKey;
-                setTimeout(() => {
-                  triggerSmartMcRef.current({
-                    singerName: firstSinger,
-                    songTitle: firstItem.song.title,
-                    isSongStart: true,
-                    isManual: false,
-                    broadcast: true,
-                  });
-                }, 1200);
-              }
+              launchSongWithSmartMcRef.current(firstItem.song, firstSinger, { broadcastPantun: true });
             }
           } else {
             const addedTitles: { title: string; singer: string }[] = [];
@@ -1782,21 +1870,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           if (serverRoom.currentSinger !== undefined) {
             setTrackedCurrentSinger(serverRoom.currentSinger);
           }
-          setIsPlaying(true);
-
-          const startKey = `${serverPlaying.id}-${pSinger}`;
-          if (lastSongStartPantunKeyRef.current !== startKey) {
-            lastSongStartPantunKeyRef.current = startKey;
-            setTimeout(() => {
-              triggerSmartMcRef.current({
-                singerName: pSinger,
-                songTitle: serverPlaying.title,
-                isSongStart: true,
-                isManual: false,
-                broadcast: true,
-              });
-            }, 1200);
-          }
+          launchSongWithSmartMcRef.current(serverPlaying, pSinger, { broadcastPantun: true });
         }
 
         // 3. Sinkronisasi Pantun Smart MC manual dari /api/room-sync
@@ -2377,7 +2451,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         currentSongRef.current = song;
         setCurrentSong(song);
         setTrackedCurrentSinger(sName);
-        setIsPlaying(true);
+        launchSongWithSmartMcRef.current(song, sName, { broadcastPantun: true });
 
         broadcastMessage('PLAY_NOW', { song, singerName: sName });
         if (!isServerlessRef.current) {
@@ -2399,20 +2473,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             payload: { fromMaster: true },
           }),
         }).catch(() => {});
-
-        const startKey = `${song.id}-${sName}`;
-        if (lastSongStartPantunKeyRef.current !== startKey) {
-          lastSongStartPantunKeyRef.current = startKey;
-          setTimeout(() => {
-            triggerSmartMcRef.current({
-              singerName: sName,
-              songTitle: song.title,
-              isSongStart: true,
-              isManual: false,
-              broadcast: true,
-            });
-          }, 1200);
-        }
       } else {
         setQueue((prev) => {
           if (
@@ -2561,9 +2621,32 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   useEffect(() => {
     isCompactModeRef.current = isCompactMode;
     if (isCompactMode) {
+      cancelPantunPrefetch();
       clearSmartMcImmediately();
     }
   }, [isCompactMode, clearSmartMcImmediately]);
+
+  // Cache pantun otomatis per lagu saat masuk antrean (dibatasi 1-2 lagu terdepan, debounce 1.5s, maks 1 request aktif)
+  const upcomingPantunKey = queue
+    .slice(0, 2)
+    .map((item) => `${item.song?.id || ''}:${item.singerName || ''}`)
+    .join('|');
+
+  useEffect(() => {
+    if (isCompactMode || !upcomingPantunKey) return;
+    const timer = setTimeout(() => {
+      if (isCompactModeRef.current) return;
+      const snapshot = queueRef.current.slice(0, 2).map((item) => ({
+        songId: item.song.id,
+        songTitle: item.song.title,
+        singerName: item.singerName || defaultSingerNameRef.current,
+      }));
+      if (snapshot.length > 0) {
+        schedulePantunPrefetch(snapshot);
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [upcomingPantunKey, isCompactMode]);
 
   // Play Song Immediately
   const playSongNow = useCallback(
@@ -2575,7 +2658,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       // Jangan hentikan pantun yang sedang berjalan agar selalu selesai tuntas meskipun lagu mulai play
       isPlayerEndedRef.current = false;
       setIsPlayerEnded(false);
-      isPlayingRef.current = true;
       hasTriggered60sScoreRef.current = null;
       hasTriggeredScoreRef.current = null;
       songPlaybackStartRef.current = Date.now();
@@ -2590,56 +2672,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       setPlaybackNonce((n) => n + 1);
       setTrackedCurrentSinger(sName);
 
-      if (songAutoPlayTimeoutRef.current) {
-        clearTimeout(songAutoPlayTimeoutRef.current);
-        songAutoPlayTimeoutRef.current = null;
-      }
-
-      const triggerAutoPlay = () => {
-        setIsPlaying(true);
-        isPlayingRef.current = true;
-        try {
-          if (playerRef.current) {
-            if (!isMuted) {
-              playerRef.current.unMute?.();
-              playerRef.current.setVolume?.(audioVolume);
-            }
-            playerRef.current.playVideo?.();
-          }
-        } catch {}
-
-        try {
-          const iframes = document.querySelectorAll('iframe');
-          iframes.forEach((ifr) => {
-            try {
-              ifr.contentWindow?.postMessage(
-                JSON.stringify({ event: 'command', func: isMuted ? 'mute' : 'unMute', args: [] }),
-                '*'
-              );
-              ifr.contentWindow?.postMessage(
-                JSON.stringify({ event: 'command', func: 'setVolume', args: [audioVolume] }),
-                '*'
-              );
-              ifr.contentWindow?.postMessage(
-                JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-                '*'
-              );
-            } catch {}
-          });
-        } catch {}
-      };
-
-      if (isCompactModeRef.current) {
-        setIsPlaying(true);
-        triggerAutoPlay();
-      } else {
-        // Preload video in paused state while Smart MC pantun plays
-        setIsPlaying(false);
-        // Fallback safety timeout (16s) in case pantun speech callback fails or is silent
-        songAutoPlayTimeoutRef.current = setTimeout(() => {
-          triggerAutoPlay();
-        }, 16000);
-      }
+      // Reset deduplikasi pantun awal agar pemilihan lagu langsung tetap membacakan pantun lalu auto-play
+      lastSongStartPantunKeyRef.current = null;
+      launchSongWithSmartMcRef.current(song, sName, { broadcastPantun: true, delayMs: 240 });
 
       broadcastMessage('PLAY_NOW', { song, singerName: sName });
       if (!isServerlessRef.current) {
@@ -2654,31 +2689,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomId, action: 'PLAY_NOW', song, singerName: sName, payload: { fromMaster: true } }),
       }).catch(() => {});
-
-      // Pemicu otomatis kartu SMART MC DISKOMLEKAU hanya di AWAL lagu baru (nonaktif di Mode Compact)
-      if (!isCompactModeRef.current) {
-        const startKey = `${song.id}-${sName}`;
-        lastSongStartPantunKeyRef.current = startKey;
-        setTimeout(() => {
-          if (isCompactModeRef.current) return;
-          triggerSmartMcRef.current({
-            singerName: sName,
-            songTitle: song.title,
-            isSongStart: true,
-            isManual: false,
-            broadcast: true,
-            onSpeechEnd: () => {
-              if (songAutoPlayTimeoutRef.current) {
-                clearTimeout(songAutoPlayTimeoutRef.current);
-                songAutoPlayTimeoutRef.current = null;
-              }
-              triggerAutoPlay();
-            },
-          });
-        }, 300);
-      }
     },
-    [currentSong, broadcastMessage, roomId, defaultSingerName, playerRef, isMuted, audioVolume, setTrackedCurrentSinger]
+    [broadcastMessage, roomId, defaultSingerName, setTrackedCurrentSinger]
   );
 
   // Putar seluruh isi playlist sekaligus (lagu pertama langsung diputar, sisanya masuk antrean terurut)
@@ -2783,7 +2795,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       // Biarkan pantun yang masih dibacakan selesai tuntas (pantun berikutnya otomatis antre jika masih berbicara)
       isPlayerEndedRef.current = false;
       setIsPlayerEnded(false);
-      isPlayingRef.current = true;
       hasTriggered60sScoreRef.current = null;
       hasTriggeredScoreRef.current = null;
       songPlaybackStartRef.current = now;
@@ -2796,38 +2807,10 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       setCurrentSong(nextItem.song);
       setPlaybackNonce((n) => n + 1);
       setTrackedCurrentSinger(nextSinger);
-      setIsPlaying(true);
 
-      // Immediate play trigger on skip
-      try {
-        if (playerRef.current) {
-          if (!isMutedRef.current) {
-            playerRef.current.unMute?.();
-            playerRef.current.setVolume?.(audioVolumeRef.current);
-          }
-          playerRef.current.playVideo?.();
-        }
-      } catch {}
-
-      try {
-        const iframes = document.querySelectorAll('iframe');
-        iframes.forEach((ifr) => {
-          try {
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: isMutedRef.current ? 'mute' : 'unMute', args: [] }),
-              '*'
-            );
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: 'setVolume', args: [audioVolumeRef.current] }),
-              '*'
-            );
-            ifr.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
-              '*'
-            );
-          } catch {}
-        });
-      } catch {}
+      // Reset deduplikasi pantun awal & jalankan transisi bersih (tanpa spam postMessage playVideo ganda)
+      lastSongStartPantunKeyRef.current = null;
+      launchSongWithSmartMcRef.current(nextItem.song, nextSinger, { broadcastPantun: true, delayMs: 240 });
 
       if (broadcast) {
         broadcastMessage('PLAY_NOW', { song: nextItem.song, singerName: nextSinger });
@@ -2852,23 +2835,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           }),
         }).catch(() => {});
       }
-
-      // Pemicu otomatis kartu SMART MC DISKOMLEKAU HANYA di AWAL lagu berikutnya (otomatis nonaktif di Mode Compact)
-      if (!isCompactModeRef.current) {
-        const startKey = `${nextItem.song.id}-${nextSinger}`;
-        lastSongStartPantunKeyRef.current = startKey;
-        setTimeout(() => {
-          triggerSmartMcRef.current({
-            singerName: nextSinger,
-            songTitle: nextItem.song.title,
-            isSongStart: true,
-            isManual: false,
-            broadcast: true,
-          });
-        }, 1200);
-      }
     },
-    [broadcastMessage, roomId, defaultSingerName, playerRef, setTrackedCurrentSinger, markSyncIdProcessed]
+    [broadcastMessage, roomId, defaultSingerName, setTrackedCurrentSinger, markSyncIdProcessed]
   );
 
   // Otomatis cari & putar versi karaoke lain jika video YouTube tidak bisa di-embed (Error 101 / 150 / 100)
@@ -3074,6 +3042,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   // Smart MC Diskomlekau Controllers (100% Local Pantun & Indonesian Speech Synthesis)
   const dismissSmartMc = useCallback(() => {
     const shouldAdvanceQueue = isAwaitingEndTransitionQueueSkipRef.current;
+    const pendingAutoPlay = pendingAutoPlayCallbackRef.current;
+    pendingAutoPlayCallbackRef.current = null;
     clearSmartMcImmediately();
     setIsSmartMcVisible(false);
     fetch('/api/room-sync', {
@@ -3084,8 +3054,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     if (shouldAdvanceQueue) {
       lastSkipTimestampRef.current = 0;
       skipNextSong();
+    } else if (pendingAutoPlay) {
+      // Jika pengguna menutup papan pantun lebih awal, segera auto-play lagu tanpa menunggu timeout
+      setTimeout(pendingAutoPlay, 120);
     }
-  }, [clearSmartMcImmediately, skipNextSong, roomId]);
+  }, [clearSmartMcImmediately, skipNextSong, roomId, setIsSmartMcVisible]);
 
   // Saat lagu mulai diputar (isPlaying === true), reset status ENDED
   useEffect(() => {
@@ -3180,6 +3153,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
   const triggerSmartMc = useCallback(
     (options?: {
+      songId?: string;
       singerName?: string;
       songTitle?: string;
       score?: number | null;
@@ -3192,28 +3166,38 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       nextSongTitle?: string;
       onSpeechEnd?: (usedRealSpeech?: boolean) => void;
     }) => {
+      let speechEndNotified = false;
+      const fireSpeechEndOnce = (usedRealSpeech = false) => {
+        if (speechEndNotified) return;
+        speechEndNotified = true;
+        try {
+          options?.onSpeechEnd?.(usedRealSpeech);
+        } catch {}
+      };
+
       // Nonaktifkan total pantun saat berada dalam Mode Compact
       if (isCompactModeRef.current) {
+        fireSpeechEndOnce(false);
         return;
       }
 
       const isManualTrigger = Boolean(options?.isManual || options?.announcement?.isManual);
       const isSongStartTrigger = Boolean(options?.isSongStart);
 
-      // KETENTUAN WAJIB:
       // Pantun HANYA muncul di AWAL lagu (isSongStart: true) atau saat dipicu MANUAL (isManual: true).
-      // Pemicu otomatis selain awal lagu di tengah/akhir lagu wajib diblokir total!
       if (!isManualTrigger && !isSongStartTrigger) {
+        fireSpeechEndOnce(false);
         return;
       }
 
-      // Deduplikasi ID pengumuman agar trigger dari banyak channel (PeerJS + WS + SSE) tidak memicu suara ganda
+      // Deduplikasi ID pengumuman agar trigger dari banyak channel tidak memicu suara ganda
       const incomingId = options?.announcement?.id;
       if (incomingId && processedMcIdsRef.current.has(incomingId)) {
+        fireSpeechEndOnce(false);
         return;
       }
 
-      // Jika pantun lain sedang aktif dibacakan, JANGAN potong & JANGAN buang: antrekan agar pantun saat ini selesai tuntas!
+      // Jika pantun lain sedang aktif dibacakan, antrekan maks 1 terbaru agar tidak tumpang tindih
       if (isMcSpeakingRef.current || isSmartMcPlaying()) {
         if (incomingId) {
           processedMcIdsRef.current.add(incomingId);
@@ -3225,31 +3209,51 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           activeAnn &&
           (activeAnn.songTitle || activeAnn.judulLagu || '').trim() === incomingTitle &&
           Date.now() - lastMcTriggerTimeRef.current < 3000;
-        if (!isDuplicateActiveSongStart) {
+        if (isDuplicateActiveSongStart) {
+          // Jangan gantung auto-play lagu jika trigger duplikat
+          fireSpeechEndOnce(false);
+        } else {
+          // Lepas callback item antrean sebelumnya jika tertimpa agar lagu tidak stuck
+          if (pendingSmartMcOptionsRef.current?.onSpeechEnd) {
+            try {
+              pendingSmartMcOptionsRef.current.onSpeechEnd(false);
+            } catch {}
+          }
           pendingSmartMcOptionsRef.current = options ? { ...options } : { isManual: true };
         }
         return;
       }
 
       lastMcTriggerTimeRef.current = Date.now();
+      const scoreSnap = currentScoreDataRef.current;
+      const votesSnap = juryVotesRef.current;
       const effectiveScore =
         options?.score !== undefined
           ? options.score
-          : currentScoreData?.totalScore ??
-            (juryVotes.length > 0
-              ? Math.round(juryVotes.reduce((acc, v) => acc + v.score, 0) / juryVotes.length)
+          : scoreSnap?.totalScore ??
+            (votesSnap.length > 0
+              ? Math.round(votesSnap.reduce((acc, v) => acc + v.score, 0) / votesSnap.length)
               : undefined);
 
-      const resolvedSinger = options?.singerName || currentSingerNameRef.current || defaultSingerName;
+      const resolvedSinger = options?.singerName || currentSingerNameRef.current || defaultSingerNameRef.current;
+      const resolvedSongId = options?.songId || currentSongRef.current?.id;
+      const resolvedSongTitle = options?.songTitle || currentSongRef.current?.title || 'Lagu Pilihan Prajurit';
 
       const nextUniform: McUniformType = lastMcUniformRef.current === 'biru' ? 'loreng' : 'biru';
       lastMcUniformRef.current = nextUniform;
 
+      // Gunakan cache pantun + Blob audio MP3 bila tersedia untuk lagu antrean agar nol delay & nol buffering
+      const cached =
+        !options?.announcement && isSongStartTrigger
+          ? getCachedSongPantun(resolvedSongId, resolvedSinger)
+          : null;
+
       const baseAnnouncement =
         options?.announcement ||
+        cached?.announcement ||
         generateSmartMcAnnouncement({
           singerName: resolvedSinger,
-          songTitle: options?.songTitle || currentSong?.title || 'Lagu Pilihan Prajurit',
+          songTitle: resolvedSongTitle,
           score: effectiveScore,
           forceTier: options?.forceTier,
           mcUniform: nextUniform,
@@ -3260,6 +3264,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
       const announcement: SmartMcAnnouncement = {
         ...baseAnnouncement,
+        id: options?.announcement?.id || `mc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         mcUniform: nextUniform,
         isManual: isManualTrigger,
         nextSongTitle: options?.nextSongTitle ?? baseAnnouncement.nextSongTitle,
@@ -3271,7 +3276,6 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         if (oldest) processedMcIdsRef.current.delete(oldest);
       }
 
-      // Bersihkan timer pantun sebelumnya agar tidak mempercepat penutupan pantun baru
       if (mcDismissTimerRef.current) {
         clearTimeout(mcDismissTimerRef.current);
         mcDismissTimerRef.current = null;
@@ -3291,7 +3295,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
       minDisplayElapsedRef.current = false;
 
-      // Update store terisolasi secara sinkron agar komponen video player TIDAK pernah re-render
+      // Update external store terisolasi — TIDAK memanggil useState di KaraokeProvider
+      // sehingga komponen pemutar video YouTube & komponen induk TIDAK pernah re-render!
       isMcSpeakingRef.current = true;
       updateSmartMcStore({
         activeMcAnnouncement: announcement,
@@ -3327,11 +3332,11 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           pendingSmartMcOptionsRef.current = null;
           setTimeout(() => {
             triggerSmartMcRef.current(queuedNext);
-          }, 200);
+          }, 220);
         }
       };
 
-      // Durasi tampil minimum: JANGAN pernah hentikan suara jika pantun masih sedang dibacakan
+      // Durasi tampil minimum papan pantun
       const readingDurationMs = calculateSmartMcDisplayDurationMs(announcement);
       mcDismissTimerRef.current = setTimeout(() => {
         minDisplayElapsedRef.current = true;
@@ -3340,13 +3345,15 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         }
       }, readingDurationMs);
 
-      // Batas aman maksimal 30 detik agar papan tidak tertahan selamanya jika audio gagal total
+      // Batas aman maksimal agar papan & auto-play lagu TIDAK pernah stuck selamanya di Tizen OS
+      const hardSafetyMs = isTizenBrowser() ? 19000 : 26000;
       mcHardSafetyTimerRef.current = setTimeout(() => {
         stopSmartMcSpeech();
         closeBannerSafely();
-      }, 30000);
+        fireSpeechEndOnce(false);
+      }, hardSafetyMs);
 
-      // Putar audio pantun via instance HTML5 Audio terpisah & non-blocking paralel dengan lagu karaoke (tanpa mengecilkan volume lagu)
+      // Putar audio pantun lewat singleton HTML5 <audio> terisolasi (tanpa ducking volume musik)
       speakSmartMcIndonesian(
         announcement.tier,
         () => {
@@ -3360,16 +3367,20 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             broadcastMcStatus(false);
           } catch {}
 
-          // Jika ada pantun berikutnya yang menunggu di antrean, tutup segera setelah pantun ini tuntas lalu lanjutkan
+          // Jika ada pantun berikutnya di antrean, tutup cepat setelah selesai
           if (pendingSmartMcOptionsRef.current) {
-            pendingSmartMcTimerRef.current = setTimeout(closeBannerSafely, 450);
+            pendingSmartMcTimerRef.current = setTimeout(closeBannerSafely, 350);
           } else if (minDisplayElapsedRef.current && !isSmartMcPlaying()) {
-            mcAudioEndWaitTimerRef.current = setTimeout(closeBannerSafely, 1000);
+            mcAudioEndWaitTimerRef.current = setTimeout(closeBannerSafely, 700);
+          } else if (isTizenBrowser()) {
+            // Di Tizen OS, tutup papan pantun segera (1.2s) setelah suara selesai agar overlay tidak membebani GPU video
+            mcAudioEndWaitTimerRef.current = setTimeout(closeBannerSafely, 1200);
           }
 
-          options?.onSpeechEnd?.(usedRealSpeech);
+          fireSpeechEndOnce(usedRealSpeech);
         },
-        announcement.fullSpeechText
+        announcement.fullSpeechText,
+        cached?.audioUrl
       );
 
       if (options?.broadcast) {
@@ -3385,7 +3396,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           score: announcement.score,
           isManual: isManualTrigger,
         };
-        // Tunda ringan sinkronisasi jaringan (180ms) dan kirim 1 event terpadu per channel agar tidak membebani buffering lagu
+        // Tunda ringan sinkronisasi jaringan (250ms) agar tidak menabrak permulaan audio pantun
         setTimeout(() => {
           try {
             broadcastMessage('SHOW_PANTUN', mcPayload);
@@ -3406,14 +3417,14 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               payload: mcPayload,
             }),
           }).catch(() => {});
-        }, 180);
+        }, 250);
       } else {
         try {
           broadcastMcStatus(true);
         } catch {}
       }
     },
-    [currentScoreData, juryVotes, defaultSingerName, currentSong, broadcastMessage, broadcastMcStatus, broadcastToPeers, roomId, setIsMcSpeaking]
+    [broadcastMessage, broadcastMcStatus, broadcastToPeers, roomId, setIsMcSpeaking]
   );
 
   const triggerSmartMcRef = useRef(triggerSmartMc);

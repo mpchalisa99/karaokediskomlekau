@@ -759,9 +759,11 @@ export function generateSmartMcAnnouncement(options: GenerateSmartMcOptions = {}
   };
 }
 
-// Referensi global untuk elemen HTML5 <audio> Smart MC, session lock & timer penyelesaian
+// Referensi global tunggal untuk elemen HTML5 <audio> Smart MC (terisolasi penuh & aman untuk Tizen OS)
+let singletonMcAudioEl: HTMLAudioElement | null = null;
 let activeMcAudioRef: HTMLAudioElement | null = null;
-let unlockedAudioPoolEl: HTMLAudioElement | null = null;
+let activePlayingBlobUrl: string | null = null;
+let pendingRevokeBlobUrls: string[] = [];
 let fallbackSpeechTimerRef: ReturnType<typeof setTimeout> | null = null;
 let isMcAudioUnlocked = false;
 let isPlaybackActive = false;
@@ -770,6 +772,283 @@ let activePlaybackSessionId = 0;
 // Tiny silent WAV data URI for unlocking HTML5 <audio> on Samsung Tizen OS / Android TV / iOS
 const SILENT_UNLOCK_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+export function isTizenBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /tizen|smart-tv|smarttv|samsung/i.test(navigator.userAgent || '');
+}
+
+/**
+ * Ambil satu-satunya instance HTML5 <audio> Smart MC (singleton) agar tidak membocorkan
+ * hardware audio decoder di Samsung Smart TV (Tizen OS).
+ */
+function getSingletonMcAudio(): HTMLAudioElement {
+  if (!singletonMcAudioEl) {
+    singletonMcAudioEl = new Audio();
+    singletonMcAudioEl.preload = 'none';
+  }
+  return singletonMcAudioEl;
+}
+
+function detachAudioHandlers(audio: HTMLAudioElement): void {
+  audio.onended = null;
+  audio.onerror = null;
+  audio.onabort = null;
+  audio.onloadedmetadata = null;
+  audio.onplaying = null;
+  audio.onpause = null;
+  audio.ontimeupdate = null;
+  audio.onstalled = null;
+}
+
+/**
+ * Lepas sumber media dengan benar (`removeAttribute('src')` + `load()`) agar Tizen OS
+ * segera mengembalikan hardware audio decoder ke pemutar video YouTube tanpa request bogus `src=""`.
+ */
+function releaseMcAudio(audio: HTMLAudioElement | null): void {
+  if (!audio) return;
+  try {
+    detachAudioHandlers(audio);
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  } catch {
+    // Abaikan error pelepasan audio di Tizen OS lama
+  }
+}
+
+function flushPendingBlobRevokes(): void {
+  if (pendingRevokeBlobUrls.length === 0) return;
+  const keep: string[] = [];
+  for (const url of pendingRevokeBlobUrls) {
+    if (url === activePlayingBlobUrl) {
+      keep.push(url);
+    } else {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
+  }
+  pendingRevokeBlobUrls = keep;
+}
+
+// ============================================================================
+// CACHE PANTUN & AUDIO TTS TERBATAS (BOUNDED FIFO + MAKS 1 REQUEST BERSAMAAN)
+// Mencegah loop berat & rebutan bandwidth dengan buffering video YouTube di Tizen OS
+// ============================================================================
+interface CachedPantunEntry {
+  key: string;
+  songId: string;
+  singerName: string;
+  announcement: SmartMcAnnouncement;
+  blobUrl?: string;
+  fetchState: 'idle' | 'fetching' | 'ready' | 'failed';
+  createdAt: number;
+}
+
+const MAX_PANTUN_CACHE_ENTRIES = 6;
+const pantunCache = new Map<string, CachedPantunEntry>();
+const prefetchQueueKeys: string[] = [];
+let isPrefetchRunning = false;
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+let prefetchAbortController: AbortController | null = null;
+
+function makePantunCacheKey(songId: string, singerName?: string): string {
+  const cleanId = (songId || '').trim();
+  const cleanSinger = (singerName || 'Prajurit Diskomlekau').trim().toLowerCase();
+  return `${cleanId}::${cleanSinger}`;
+}
+
+function buildTtsEndpoint(text: string, tier: SmartMcTier): string {
+  return `/api/tts?text=${encodeURIComponent(text.slice(0, 360))}&tier=${encodeURIComponent(tier)}`;
+}
+
+function evictOldestPantunCacheIfNeeded(): void {
+  while (pantunCache.size > MAX_PANTUN_CACHE_ENTRIES) {
+    const oldestKey = pantunCache.keys().next().value;
+    if (!oldestKey) break;
+    const entry = pantunCache.get(oldestKey);
+    pantunCache.delete(oldestKey);
+    if (entry?.blobUrl) {
+      if (entry.blobUrl === activePlayingBlobUrl) {
+        pendingRevokeBlobUrls.push(entry.blobUrl);
+      } else {
+        try {
+          URL.revokeObjectURL(entry.blobUrl);
+        } catch {}
+      }
+    }
+  }
+}
+
+function processNextPantunPrefetch(): void {
+  if (typeof window === 'undefined' || isPrefetchRunning) return;
+  if (prefetchQueueKeys.length === 0) return;
+
+  // Jangan rebutan bandwidth/decoder saat Smart MC sedang aktif berbicara
+  if (isPlaybackActive) {
+    if (prefetchTimer) clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(processNextPantunPrefetch, 2500);
+    return;
+  }
+
+  const nextKey = prefetchQueueKeys.shift();
+  if (!nextKey) return;
+
+  const entry = pantunCache.get(nextKey);
+  if (!entry || entry.fetchState === 'ready' || entry.fetchState === 'fetching' || entry.fetchState === 'failed') {
+    if (prefetchQueueKeys.length > 0) {
+      prefetchTimer = setTimeout(processNextPantunPrefetch, 150);
+    }
+    return;
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    entry.fetchState = 'failed';
+    return;
+  }
+
+  isPrefetchRunning = true;
+  entry.fetchState = 'fetching';
+
+  const speechText = (entry.announcement.fullSpeechText || '').trim();
+  const endpoint = buildTtsEndpoint(speechText, entry.announcement.tier);
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  prefetchAbortController = controller;
+  const timeoutMs = isTizenBrowser() ? 4000 : 5000;
+  const abortTimer = setTimeout(() => {
+    try {
+      controller?.abort();
+    } catch {}
+  }, timeoutMs);
+
+  fetch(endpoint, {
+    signal: controller?.signal,
+    cache: 'force-cache',
+  })
+    .then(async (res) => {
+      if (!res.ok) throw new Error('tts_fetch_failed');
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('audio') && !contentType.includes('mpeg') && !contentType.includes('octet-stream')) {
+        throw new Error('tts_invalid_type');
+      }
+      const blob = await res.blob();
+      if (!blob || blob.size < 256) throw new Error('tts_empty_blob');
+      const current = pantunCache.get(nextKey);
+      if (current && current === entry) {
+        current.blobUrl = URL.createObjectURL(blob);
+        current.fetchState = 'ready';
+      }
+    })
+    .catch(() => {
+      const current = pantunCache.get(nextKey);
+      if (current && current === entry) {
+        current.fetchState = 'failed';
+      }
+    })
+    .finally(() => {
+      clearTimeout(abortTimer);
+      if (prefetchAbortController === controller) {
+        prefetchAbortController = null;
+      }
+      isPrefetchRunning = false;
+      if (prefetchQueueKeys.length > 0) {
+        // Beri jeda antar request agar tidak mengganggu buffering video YouTube di Smart TV
+        const gapMs = isTizenBrowser() ? 1800 : 700;
+        prefetchTimer = setTimeout(processNextPantunPrefetch, gapMs);
+      }
+    });
+}
+
+/**
+ * Jadwalkan preload cache pantun secara ringan & berurutan (maks 2 lagu terdepan, maks 1 request aktif).
+ * Aman dipanggil saat antrean berubah tanpa menimbulkan loop berat atau lonjakan request jaringan.
+ */
+export function schedulePantunPrefetch(
+  items: Array<{ songId: string; songTitle: string; singerName?: string }>
+): void {
+  if (typeof window === 'undefined' || !Array.isArray(items) || items.length === 0) return;
+
+  // Batasi ketat maksimal 2 lagu terdekat di antrean (1 untuk Tizen jika sedang hemat resource, maks 2)
+  const maxUpcoming = isTizenBrowser() ? 1 : 2;
+  const targets = items.slice(0, maxUpcoming);
+
+  for (const item of targets) {
+    if (!item?.songId || !item?.songTitle) continue;
+    const key = makePantunCacheKey(item.songId, item.singerName);
+    let entry = pantunCache.get(key);
+    if (!entry) {
+      const announcement = generateSmartMcAnnouncement({
+        singerName: item.singerName || 'Prajurit Diskomlekau',
+        songTitle: item.songTitle,
+        triggeredBy: 'Awal Lagu',
+        isManual: false,
+      });
+      entry = {
+        key,
+        songId: item.songId,
+        singerName: item.singerName || 'Prajurit Diskomlekau',
+        announcement,
+        fetchState: 'idle',
+        createdAt: Date.now(),
+      };
+      pantunCache.set(key, entry);
+      evictOldestPantunCacheIfNeeded();
+    }
+
+    if (entry.fetchState === 'idle' && !prefetchQueueKeys.includes(key)) {
+      prefetchQueueKeys.push(key);
+    }
+  }
+
+  // Batasi panjang antrean prefetch
+  while (prefetchQueueKeys.length > 2) {
+    prefetchQueueKeys.pop();
+  }
+
+  if (!isPrefetchRunning && prefetchQueueKeys.length > 0 && !prefetchTimer) {
+    const initialDelay = isTizenBrowser() ? 2200 : 900;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = null;
+      processNextPantunPrefetch();
+    }, initialDelay);
+  }
+}
+
+/**
+ * Ambil cache pantun (teks + blob audio MP3 jika sudah siap) untuk lagu yang akan diputar.
+ */
+export function getCachedSongPantun(
+  songId?: string,
+  singerName?: string
+): { announcement: SmartMcAnnouncement; audioUrl?: string } | null {
+  if (!songId) return null;
+  const key = makePantunCacheKey(songId, singerName);
+  const entry = pantunCache.get(key);
+  if (!entry) return null;
+  return {
+    announcement: entry.announcement,
+    audioUrl: entry.blobUrl,
+  };
+}
+
+/**
+ * Batalkan jadwal prefetch aktif (misal saat masuk Mode Compact).
+ */
+export function cancelPantunPrefetch(): void {
+  prefetchQueueKeys.length = 0;
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+  if (prefetchAbortController) {
+    try {
+      prefetchAbortController.abort();
+    } catch {}
+    prefetchAbortController = null;
+  }
+  isPrefetchRunning = false;
+}
 
 /**
  * Mengecek secara sinkron apakah Smart MC masih sedang membacakan pantun
@@ -782,7 +1061,7 @@ export function isSmartMcPlaying(): boolean {
  * Mengecek dengan aman apakah Web Speech API browser sedang membacakan suara
  */
 export function isBrowserSpeechSpeaking(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isTizenBrowser()) return false;
   try {
     if ('speechSynthesis' in window && window.speechSynthesis) {
       return Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
@@ -794,9 +1073,7 @@ export function isBrowserSpeechSpeaking(): boolean {
 }
 
 /**
- * Menghitung durasi tampil minimum papan pantun secara dinamis berdasarkan panjang teks pantun lengkap
- * (sampiran, isi komando, komentar MC, vokalis, dan judul lagu) sehingga papan tidak cepat hilang
- * saat TTS tidak tersedia atau terblokir autoplay. Minimum 18 detik, maksimum aman 40 detik.
+ * Menghitung durasi tampil minimum papan pantun secara dinamis berdasarkan panjang teks pantun lengkap.
  */
 export function calculateSmartMcDisplayDurationMs(
   announcement?: SmartMcAnnouncement | string | null
@@ -826,40 +1103,52 @@ export function calculateSmartMcDisplayDurationMs(
     .split(/\s+/)
     .filter(Boolean).length;
 
-  // Durasi tampilan minimum nyaman agar pantun selesai dibacakan tuntas (10s - 16s)
-  const charBasedMs = 6500 + charCount * 55;
-  const wordBasedMs = 6500 + wordCount * 380;
+  // Durasi tampilan minimum nyaman agar pantun selesai dibacakan tuntas (8s - 14s di Tizen, 10s - 16s standar)
+  const charBasedMs = 5500 + charCount * 50;
+  const wordBasedMs = 5500 + wordCount * 350;
   const computedMs = Math.max(charBasedMs, wordBasedMs);
 
-  return Math.max(10000, Math.min(16000, Math.round(computedMs)));
+  if (isTizenBrowser()) {
+    return Math.max(7000, Math.min(13000, Math.round(computedMs)));
+  }
+  return Math.max(9000, Math.min(15000, Math.round(computedMs)));
 }
 
 /**
  * Membuka kunci policy autoplay HTML5 <audio> saat interaksi pertama di layar TV Samsung / Android TV / browser.
- * Menggunakan elemen senyap terpisah untuk membuka kunci autoplay tanpa mengganggu pemutar lagu.
+ * Menggunakan elemen singleton yang sama dan langsung melepas source agar decoder Tizen OS tidak tertahan.
  */
 export function unlockSmartMcAudio(): void {
   if (typeof window === 'undefined') return;
+  const tizen = isTizenBrowser();
+  if (!tizen) {
+    try {
+      if ('speechSynthesis' in window && window.speechSynthesis) {
+        window.speechSynthesis.getVoices();
+      }
+    } catch {}
+  }
+  if (isMcAudioUnlocked || isPlaybackActive) return;
   try {
-    if ('speechSynthesis' in window && window.speechSynthesis) {
-      window.speechSynthesis.getVoices();
-    }
-  } catch {}
-  try {
-    if (!unlockedAudioPoolEl) {
-      unlockedAudioPoolEl = new Audio();
-      unlockedAudioPoolEl.preload = 'auto';
-    }
-    if (isMcAudioUnlocked) return;
-    unlockedAudioPoolEl.src = SILENT_UNLOCK_WAV;
-    unlockedAudioPoolEl.volume = 0.01;
-    const p = unlockedAudioPoolEl.play();
-    if (p && typeof p.then === 'function') {
-      p.then(() => {
-        isMcAudioUnlocked = true;
-      }).catch(() => {});
-    } else {
+    const audio = getSingletonMcAudio();
+    detachAudioHandlers(audio);
+    audio.volume = 0.01;
+    audio.src = SILENT_UNLOCK_WAV;
+    const cleanupUnlock = () => {
       isMcAudioUnlocked = true;
+      if (!isPlaybackActive) {
+        releaseMcAudio(audio);
+      }
+    };
+    const p = audio.play();
+    if (p && typeof p.then === 'function') {
+      p.then(cleanupUnlock).catch(() => {
+        if (!isPlaybackActive) {
+          releaseMcAudio(audio);
+        }
+      });
+    } else {
+      cleanupUnlock();
     }
   } catch {
     // Abaikan jika browser belum mengizinkan
@@ -875,11 +1164,6 @@ export const SMART_MC_OFFLINE_FALLBACK_FILES: Record<SmartMcTier, string[]> = {
   low: ['/sounds/mc-low.mp3', '/sounds/mc-pantun.mp3', '/sounds/boo.mp3', '/sounds/cheer.mp3'],
   manual: ['/sounds/mc-pantun.mp3', '/sounds/hormat.mp3', '/sounds/cheer.mp3', '/sounds/applause.mp3'],
 };
-
-function isTizenBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /tizen|smart-tv|smarttv|samsung/i.test(navigator.userAgent || '');
-}
 
 function tryBrowserSpeechFallback(
   text: string,
@@ -942,7 +1226,7 @@ function tryBrowserSpeechFallback(
     };
     window.speechSynthesis.speak(utterance);
 
-    // Keep-alive agar Web Speech API tidak terjeda oleh fokus audio YouTube iframe saat lagu mulai play
+    // Keep-alive agar Web Speech API tidak terjeda di browser desktop/Android
     resumeInterval = setInterval(() => {
       if (settled || sessionId !== activePlaybackSessionId) {
         stopKeepAlive();
@@ -953,7 +1237,7 @@ function tryBrowserSpeechFallback(
           window.speechSynthesis.resume();
         }
       } catch {}
-    }, 400);
+    }, 450);
 
     // Fallback check in case speechSynthesis silently drops on Android WebView
     setTimeout(() => {
@@ -983,34 +1267,27 @@ function tryBrowserSpeechFallback(
 }
 
 /**
- * Menghentikan pemutaran audio Smart MC yang sedang berjalan
+ * Menghentikan pemutaran audio Smart MC yang sedang berjalan dan melepas decoder audio.
  */
 export function stopSmartMcSpeech(): void {
   activePlaybackSessionId += 1;
   isPlaybackActive = false;
   speechQueue.length = 0;
+  activePlayingBlobUrl = null;
 
   if (fallbackSpeechTimerRef) {
     clearTimeout(fallbackSpeechTimerRef);
     fallbackSpeechTimerRef = null;
   }
   if (activeMcAudioRef) {
-    try {
-      activeMcAudioRef.onended = null;
-      activeMcAudioRef.onerror = null;
-      activeMcAudioRef.onabort = null;
-      activeMcAudioRef.onloadedmetadata = null;
-      activeMcAudioRef.onplaying = null;
-      activeMcAudioRef.onpause = null;
-      activeMcAudioRef.ontimeupdate = null;
-      activeMcAudioRef.pause();
-      activeMcAudioRef.src = '';
-    } catch {
-      // Abaikan error saat menghentikan audio di Tizen OS
-    }
+    releaseMcAudio(activeMcAudioRef);
     activeMcAudioRef = null;
+  } else if (singletonMcAudioEl) {
+    releaseMcAudio(singletonMcAudioEl);
   }
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  flushPendingBlobRevokes();
+
+  if (typeof window !== 'undefined' && !isTizenBrowser() && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
     } catch {}
@@ -1022,6 +1299,7 @@ interface SpeechQueueItem {
   onStart?: () => void;
   onEnd?: (usedRealSpeech?: boolean) => void;
   speechText?: string;
+  preferredAudioUrl?: string;
 }
 
 const speechQueue: SpeechQueueItem[] = [];
@@ -1030,30 +1308,40 @@ function processSpeechQueue() {
   if (isPlaybackActive || speechQueue.length === 0) return;
   const next = speechQueue.shift();
   if (next) {
-    playSmartMcAudio(next.tierOrText, next.onStart, next.onEnd, next.speechText);
+    playSmartMcAudio(next.tierOrText, next.onStart, next.onEnd, next.speechText, next.preferredAudioUrl);
   }
 }
 
 /**
- * Memutar suara MC Wanita menggunakan instance HTML5 <audio> (`new Audio(...)`) terpisah & non-blocking
- * sehingga pemutar lagu YouTube tetap berjalan normal secara paralel.
- * Antrean tunggal (FIFO queue) memastikan setiap pantun dibacakan tuntas tanpa terpotong.
+ * Memutar suara MC Wanita menggunakan SATU instance HTML5 <audio> singleton terisolasi.
+ * - Tidak memicu re-render komponen React manapun.
+ * - Menggunakan cache Blob MP3 bila tersedia untuk menghindari buffering & request ulang.
+ * - Melepas decoder audio segera setelah selesai (`removeAttribute('src')` + `load()`) agar video YouTube
+ *   di Smart TV Samsung (Tizen OS) tidak stuck atau buffering berulang.
  */
 export function playSmartMcAudio(
   tierOrText: SmartMcTier | string = 'manual',
   onStart?: () => void,
   onEnd?: (usedRealSpeech?: boolean) => void,
-  speechText?: string
+  speechText?: string,
+  preferredAudioUrl?: string
 ): void {
-  // Jika sedang berbicara, antrekan ke belakang agar tuntas tanpa terpotong
+  // Jika sedang berbicara, antrekan maks 1 item terbaru agar tidak menumpuk
   if (isPlaybackActive) {
-    speechQueue.push({ tierOrText, onStart, onEnd, speechText });
+    while (speechQueue.length >= 1) {
+      const dropped = speechQueue.shift();
+      try {
+        dropped?.onEnd?.(false);
+      } catch {}
+    }
+    speechQueue.push({ tierOrText, onStart, onEnd, speechText, preferredAudioUrl });
     return;
   }
 
   activePlaybackSessionId += 1;
   const sessionId = activePlaybackSessionId;
   isPlaybackActive = true;
+  const tizen = isTizenBrowser();
 
   if (fallbackSpeechTimerRef) {
     clearTimeout(fallbackSpeechTimerRef);
@@ -1082,27 +1370,31 @@ export function playSmartMcAudio(
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     hasCompleted = true;
     isPlaybackActive = false;
+    activePlayingBlobUrl = null;
     clearCandidateStallTimer();
     if (fallbackSpeechTimerRef) {
       clearTimeout(fallbackSpeechTimerRef);
       fallbackSpeechTimerRef = null;
     }
     if (activeMcAudioRef) {
-      try {
-        activeMcAudioRef.onended = null;
-        activeMcAudioRef.onerror = null;
-        activeMcAudioRef.onabort = null;
-        activeMcAudioRef.onloadedmetadata = null;
-        activeMcAudioRef.onplaying = null;
-        activeMcAudioRef.onpause = null;
-        activeMcAudioRef.ontimeupdate = null;
-        activeMcAudioRef.pause();
-        activeMcAudioRef.src = '';
-      } catch {}
+      releaseMcAudio(activeMcAudioRef);
       activeMcAudioRef = null;
     }
-    onEnd?.(usedRealSpeech);
-    setTimeout(processSpeechQueue, 50);
+    flushPendingBlobRevokes();
+
+    // Di Tizen OS, beri jeda singkat 140ms agar pipeline hardware audio benar-benar lepas
+    // sebelum callback onEnd memicu autoplay video YouTube.
+    const notifyDone = () => {
+      try {
+        onEnd?.(usedRealSpeech);
+      } catch {}
+      setTimeout(processSpeechQueue, tizen ? 180 : 60);
+    };
+    if (tizen) {
+      setTimeout(notifyDone, 140);
+    } else {
+      notifyDone();
+    }
   };
 
   if (typeof window === 'undefined') {
@@ -1112,12 +1404,16 @@ export function playSmartMcAudio(
 
   onStart?.();
 
-  const ttsEndpoint = `/api/tts?text=${encodeURIComponent(resolvedText.slice(0, 360))}&tier=${encodeURIComponent(resolvedTier)}`;
+  const ttsEndpoint = buildTtsEndpoint(resolvedText, resolvedTier);
   const offlineFallbacks = SMART_MC_OFFLINE_FALLBACK_FILES[resolvedTier] || SMART_MC_OFFLINE_FALLBACK_FILES.manual;
-  const candidateFiles = [ttsEndpoint, ...offlineFallbacks];
+  // Di Tizen OS batasi daftar fallback MP3 lokal ke 2 file utama agar tidak memutar loop error berkepanjangan
+  const scopedOffline = tizen ? offlineFallbacks.slice(0, 2) : offlineFallbacks;
+  const candidateFiles = preferredAudioUrl
+    ? [preferredAudioUrl, ttsEndpoint, ...scopedOffline]
+    : [ttsEndpoint, ...scopedOffline];
 
-  // Batas aman maksimal 24 detik agar pantun dibacakan tuntas sampai selesai tanpa terpotong di tengah kalimat
-  const MAX_MC_AUDIO_MS = 24000;
+  // Batas aman maksimal agar pantun tidak pernah menggantung selamanya dan lagu pasti auto-play
+  const MAX_MC_AUDIO_MS = tizen ? 17000 : 22000;
   fallbackSpeechTimerRef = setTimeout(() => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     const stillSpeaking = Boolean(
@@ -1127,19 +1423,20 @@ export function playSmartMcAudio(
   }, MAX_MC_AUDIO_MS);
 
   let speechAttempted = false;
+  const firstOfflineIndex = preferredAudioUrl ? 2 : 1;
 
   const tryPlayCandidate = (index: number) => {
     if (hasCompleted || sessionId !== activePlaybackSessionId) return;
     clearCandidateStallTimer();
 
-    // Jika /api/tts gagal, coba Web Speech API (bahasa Indonesia) terlebih dahulu sebelum jingle MP3
-    if (index === 1 && !speechAttempted) {
+    // Jika TTS gagal (non-Tizen), coba Web Speech API bahasa Indonesia sebelum jingle MP3
+    if (!tizen && index === firstOfflineIndex && !speechAttempted) {
       speechAttempted = true;
       const startedSpeech = tryBrowserSpeechFallback(
         resolvedText,
         sessionId,
         () => finishOnce(true),
-        () => tryPlayCandidate(1)
+        () => tryPlayCandidate(firstOfflineIndex)
       );
       if (startedSpeech) {
         return;
@@ -1147,27 +1444,36 @@ export function playSmartMcAudio(
     }
 
     if (index >= candidateFiles.length) {
-      try {
-        audioFx.playSmartMc(resolvedTier);
-      } catch {}
-      setTimeout(() => finishOnce(false), 1200);
+      if (!tizen) {
+        try {
+          audioFx.playSmartMc(resolvedTier);
+        } catch {}
+      }
+      setTimeout(() => finishOnce(false), tizen ? 400 : 1000);
       return;
     }
 
     const src = candidateFiles[index];
-    const isTtsOrVoiceMp3 = index === 0 || src.includes('/sounds/mc-');
+    const isBlobSrc = src.startsWith('blob:');
+    const isTtsOrVoiceMp3 = isBlobSrc || src.startsWith('/api/tts') || src.includes('/sounds/mc-');
     let attemptSettled = false;
 
     try {
-      // Gunakan instance HTML5 Audio terpisah dan non-blocking untuk setiap pantun
-      const audio = new Audio();
-      const targetRate = isTtsOrVoiceMp3 ? 1.2 : 1.0;
+      // Gunakan ulang SATU elemen HTML5 <audio> singleton (tidak membuat new Audio() berulang)
+      const audio = getSingletonMcAudio();
+      detachAudioHandlers(audio);
+      try {
+        audio.pause();
+      } catch {}
+
+      // Di Tizen OS, JANGAN ubah playbackRate (tetap 1.0) karena time-stretching MP3 sering macet di Chromium TV
+      const targetRate = !tizen && isTtsOrVoiceMp3 ? 1.15 : 1.0;
       const applyVoiceSpeed = () => {
+        if (tizen) return;
         try {
           audio.defaultPlaybackRate = targetRate;
           audio.playbackRate = targetRate;
           if ('preservesPitch' in audio) (audio as any).preservesPitch = true;
-          if ('mozPreservesPitch' in audio) (audio as any).mozPreservesPitch = true;
           if ('webkitPreservesPitch' in audio) (audio as any).webkitPreservesPitch = true;
         } catch {}
       };
@@ -1175,18 +1481,9 @@ export function playSmartMcAudio(
       const advanceToNext = () => {
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
         attemptSettled = true;
+        activePlayingBlobUrl = null;
         clearCandidateStallTimer();
-        try {
-          audio.onended = null;
-          audio.onerror = null;
-          audio.onabort = null;
-          audio.onloadedmetadata = null;
-          audio.onplaying = null;
-          audio.onpause = null;
-          audio.ontimeupdate = null;
-          audio.pause();
-          audio.src = '';
-        } catch {}
+        releaseMcAudio(audio);
         if (activeMcAudioRef === audio) {
           activeMcAudioRef = null;
         }
@@ -1198,6 +1495,7 @@ export function playSmartMcAudio(
       audio.onloadedmetadata = applyVoiceSpeed;
       audio.onplaying = () => {
         clearCandidateStallTimer();
+        isMcAudioUnlocked = true;
         applyVoiceSpeed();
       };
       audio.ontimeupdate = () => {
@@ -1205,10 +1503,22 @@ export function playSmartMcAudio(
           clearCandidateStallTimer();
         }
       };
-      // Pulihkan otomatis jika OS/WebView (Android/Tizen/Chrome) mem-pause <audio> MC saat YouTube iframe mulai play
+      audio.onstalled = () => {
+        if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
+        if (audio.currentTime === 0 && !candidateStallTimer) {
+          candidateStallTimer = setTimeout(() => {
+            if (!attemptSettled && audio.currentTime === 0) {
+              advanceToNext();
+            }
+          }, tizen ? 2000 : 2800);
+        }
+      };
+
+      // Di Tizen OS: JANGAN paksa retry .play() berulang saat onpause agar tidak rebutan fokus audio dengan YouTube
       audio.onpause = () => {
+        if (tizen) return;
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId || audio.ended) return;
-        if (pauseResumeAttempts < 5) {
+        if (pauseResumeAttempts < 2) {
           pauseResumeAttempts += 1;
           setTimeout(() => {
             if (
@@ -1219,16 +1529,16 @@ export function playSmartMcAudio(
               !audio.ended
             ) {
               try {
-                applyVoiceSpeed();
                 const resumePromise = audio.play();
                 if (resumePromise && typeof resumePromise.catch === 'function') {
                   resumePromise.catch(() => {});
                 }
               } catch {}
             }
-          }, 120 * pauseResumeAttempts);
+          }, 180 * pauseResumeAttempts);
         }
       };
+
       audio.onended = () => {
         if (attemptSettled || hasCompleted || sessionId !== activePlaybackSessionId) return;
         attemptSettled = true;
@@ -1240,19 +1550,19 @@ export function playSmartMcAudio(
 
       audio.preload = 'auto';
       audio.volume = 1.0;
+      activePlayingBlobUrl = isBlobSrc ? src : null;
       audio.src = src;
       applyVoiceSpeed();
       activeMcAudioRef = audio;
 
-      // Guard hanya jika sumber audio benar-benar stall (readyState < 2 & belum mulai sama sekali)
+      // Guard jika sumber audio stall (belum mulai memutar sama sekali)
       candidateStallTimer = setTimeout(() => {
-        if (!attemptSettled && audio.readyState < 2 && audio.paused && audio.currentTime === 0) {
+        if (!attemptSettled && audio.currentTime === 0 && (audio.readyState < 2 || audio.paused)) {
           advanceToNext();
         }
-      }, 4200);
+      }, tizen ? 3200 : 4200);
 
       const playPromise = audio.play();
-      applyVoiceSpeed();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise.then(applyVoiceSpeed).catch(advanceToNext);
       }
@@ -1275,8 +1585,8 @@ export function speakSmartMcIndonesian(
   tierOrText: SmartMcTier | string,
   onStart?: () => void,
   onEnd?: (usedRealSpeech?: boolean) => void,
-  speechText?: string
+  speechText?: string,
+  preferredAudioUrl?: string
 ): void {
-  playSmartMcAudio(tierOrText, onStart, onEnd, speechText);
+  playSmartMcAudio(tierOrText, onStart, onEnd, speechText, preferredAudioUrl);
 }
-
