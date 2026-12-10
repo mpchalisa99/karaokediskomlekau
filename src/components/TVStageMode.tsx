@@ -660,96 +660,12 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
           }}
         >
           {videoId ? (
-            <>
-              <MemoizedTvYouTubeEmbed
-                videoId={videoId}
-                isPlaying={isPlaying}
-                audioVolume={audioVolume}
-                isMuted={isMuted}
-              />
-
-              {/* TULISAN BESAR DI LAYAR BERUPA QUOTE SESUAI PENILAIAN SAAT 1 MENIT SEBELUM LAGU BERAKHIR */}
-              {isScoreModalOpen && currentScoreData && (() => {
-                const stageVotes =
-                  currentScoreData.juryVotes && currentScoreData.juryVotes.length > 0
-                    ? currentScoreData.juryVotes
-                    : ['iwan', 'rudi', 'rojikan', 'tomas', 'awan'].map((name, idx) => ({
-                        clientId: `default-stage-${idx + 1}`,
-                        juryName: name,
-                        score: currentScoreData.totalScore,
-                        songId: currentScoreData.song?.id || '',
-                        songTitle: currentScoreData.song?.title || '',
-                        submittedAt: Date.now(),
-                      }));
-                const stageSum = stageVotes.reduce((acc, v) => acc + v.score, 0);
-                const stageAvg = Math.round(stageSum / stageVotes.length);
-                const stageQuote = getScoreQuote(stageAvg, currentScoreData.evaluatedAt);
-
-                return (
-                  <div
-                    onClick={() => setIsScoreModalOpen(false)}
-                    style={{
-                      position: 'absolute',
-                      top: '16px',
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      zIndex: 50,
-                      width: '90%',
-                      maxWidth: '920px',
-                      padding: '14px 24px',
-                      borderRadius: '16px',
-                      backgroundColor: 'rgba(15, 23, 42, 0.92)',
-                      border: '3px solid #fbbf24',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      textAlign: 'center',
-                      cursor: 'pointer',
-                      boxSizing: 'border-box',
-                    }}
-                    title="Klik untuk menutup Quote penilaian"
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '12px',
-                        marginBottom: '4px',
-                      }}
-                    >
-                      <span
-                        style={{
-                          padding: '3px 12px',
-                          borderRadius: '9999px',
-                          backgroundColor: '#fbbf24',
-                          color: '#020617',
-                          fontSize: '14px',
-                          fontWeight: 900,
-                          fontFamily: 'monospace',
-                          letterSpacing: '0.06em',
-                        }}
-                      >
-                        SKOR RATA-RATA JURI: {stageAvg}
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 'clamp(22px, 3vw, 38px)',
-                        fontWeight: 900,
-                        color: '#fef08a',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.03em',
-                        lineHeight: 1.15,
-                      }}
-                    >
-                      &ldquo;{stageQuote}&rdquo;
-                    </div>
-                  </div>
-                );
-              })()}
-            </>
+            <MemoizedTvYouTubeEmbed
+              videoId={videoId}
+              isPlaying={isPlaying}
+              audioVolume={audioVolume}
+              isMuted={isMuted}
+            />
           ) : (
             /* STANDBY COMMAND SCREEN - ZERO LAG & NO YOUTUBE BANDWIDTH USAGE */
             <div
