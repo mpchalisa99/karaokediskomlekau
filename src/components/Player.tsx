@@ -52,6 +52,8 @@ export const Player: React.FC = () => {
     setMusicDelayMs,
     notifyPlaybackTime,
     isScoreModalOpen,
+    isPantunEnabled,
+    setIsPantunEnabled,
     triggerSmartMc,
     defaultSingerName,
     appTheme,
@@ -490,18 +492,33 @@ export const Player: React.FC = () => {
               <span>Nilai Lagu</span>
             </button>
 
+            {/* Pantun ON/OFF Toggle */}
+            <button
+              onClick={() => setIsPantunEnabled(!isPantunEnabled)}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-black transition active:scale-95 shadow-sm cursor-pointer ${
+                isPantunEnabled
+                  ? 'border-emerald-400/80 bg-emerald-600/80 text-white hover:bg-emerald-500'
+                  : 'border-rose-400/80 bg-rose-900/80 text-rose-100 hover:bg-rose-800'
+              }`}
+              title={isPantunEnabled ? 'Matikan Pantun MC (pantun tidak akan muncul)' : 'Aktifkan Pantun MC'}
+            >
+              <span>{isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}</span>
+            </button>
+
             {/* Smart MC Pantun Button */}
             <button
-              onClick={() =>
+              disabled={!isPantunEnabled}
+              onClick={() => {
+                if (!isPantunEnabled) return;
                 triggerSmartMc({
                   singerName: defaultSingerName,
                   songTitle: currentSong?.title,
                   isManual: true,
                   broadcast: true,
-                })
-              }
-              className="flex items-center gap-1.5 rounded-xl border border-emerald-400/70 bg-gradient-to-r from-emerald-600/40 to-teal-700/50 px-3 py-2 text-xs font-black text-emerald-200 hover:from-emerald-500 hover:to-teal-600 hover:text-white transition active:scale-95 shadow-sm cursor-pointer"
-              title="Panggil Smart MC Diskomlekau untuk membacakan Pantun & Komentar Militer"
+                });
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-400/70 bg-gradient-to-r from-emerald-600/40 to-teal-700/50 px-3 py-2 text-xs font-black text-emerald-200 hover:from-emerald-500 hover:to-teal-600 hover:text-white transition active:scale-95 shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              title={isPantunEnabled ? 'Panggil Smart MC Diskomlekau untuk membacakan Pantun & Komentar Militer' : 'Pantun MC sedang OFF'}
             >
               <span>🎙️ Pantun MC</span>
             </button>

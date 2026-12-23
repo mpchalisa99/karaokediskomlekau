@@ -47,6 +47,8 @@ interface RoomState {
   isMuted: boolean;
   theme?: string;
   themeUpdatedAt?: number;
+  pantunEnabled?: boolean;
+  pantunUpdatedAt?: number;
 }
 
 // In-memory room repository
@@ -78,6 +80,8 @@ function getOrCreateRoom(roomId: string): RoomState {
       isMuted: false,
       theme: 'militer',
       themeUpdatedAt: 0,
+      pantunEnabled: true,
+      pantunUpdatedAt: 0,
     };
     rooms.set(cleanId, room);
   }
@@ -673,6 +677,8 @@ async function startServer() {
         isMuted: room.isMuted ?? false,
         theme: room.theme || 'militer',
         themeUpdatedAt: room.themeUpdatedAt || 0,
+        pantunEnabled: room.pantunEnabled !== false,
+        pantunUpdatedAt: room.pantunUpdatedAt || 0,
         clientCount: room.clients.size,
         clients: getRoomClientSummaries(room),
         juryVotes: Array.from(room.juryVotes.values()),
@@ -717,12 +723,14 @@ async function startServer() {
         isMuted: room.isMuted,
         theme: room.theme || 'militer',
         themeUpdatedAt: room.themeUpdatedAt || 0,
+        pantunEnabled: room.pantunEnabled !== false,
+        pantunUpdatedAt: room.pantunUpdatedAt || 0,
         clientCount: room.clients.size,
       },
       timestamp: Date.now(),
     });
 
-    res.json({ success: true, clientCount: room.clients.size, musicDelayMs: room.musicDelayMs, musicVolume: room.musicVolume, isMuted: room.isMuted, theme: room.theme || 'militer' });
+    res.json({ success: true, clientCount: room.clients.size, musicDelayMs: room.musicDelayMs, musicVolume: room.musicVolume, isMuted: room.isMuted, theme: room.theme || 'militer', pantunEnabled: room.pantunEnabled !== false });
   });
 
   // Client or Master adjusts TV music volume
@@ -866,6 +874,8 @@ async function startServer() {
         isMuted: room.isMuted ?? false,
         theme: room.theme || 'militer',
         themeUpdatedAt: room.themeUpdatedAt || 0,
+        pantunEnabled: room.pantunEnabled !== false,
+        pantunUpdatedAt: room.pantunUpdatedAt || 0,
         juryVotes: Array.from(room.juryVotes.values()),
         lastUpdated: room.lastUpdated,
       },
@@ -1192,6 +1202,9 @@ async function startServer() {
   // Client or Master triggers Smart MC Pantun Diskomlekau on the Master TV screen
   app.post('/api/room/:roomId/smart-mc', (req, res) => {
     const room = getOrCreateRoom(req.params.roomId);
+    if (room.pantunEnabled === false) {
+      return res.json({ success: true, skipped: 'pantun_disabled', isSmartMcVisible: false });
+    }
     const { singerName, songTitle, score, forceTier, announcement } = req.body || {};
     const now = Date.now();
     const mcId = announcement?.id;
@@ -1300,6 +1313,8 @@ async function startServer() {
         isMuted: room.isMuted ?? false,
         theme: room.theme || 'militer',
         themeUpdatedAt: room.themeUpdatedAt || 0,
+        pantunEnabled: room.pantunEnabled !== false,
+        pantunUpdatedAt: room.pantunUpdatedAt || 0,
         clients: clientSummaries,
         clientCount,
         pendingCommands: room.pendingCommands,
@@ -1608,6 +1623,11 @@ async function startServer() {
 
       case 'SHOW_PANTUN':
       case 'TRIGGER_SMART_MC': {
+        if (room.pantunEnabled === false) {
+          room.isSmartMcVisible = false;
+          room.isMcSpeaking = false;
+          break;
+        }
         const resolvedAnnouncement = announcement || payload?.announcement;
         room.isSmartMcVisible = true;
         if (resolvedAnnouncement) {
@@ -1685,6 +1705,30 @@ async function startServer() {
         break;
       }
 
+      case 'PANTUN_ENABLED_UPDATE': {
+        const enabledVal = typeof body.pantunEnabled === 'boolean' ? body.pantunEnabled : payload?.pantunEnabled;
+        if (typeof enabledVal === 'boolean') {
+          room.pantunEnabled = enabledVal;
+          room.pantunUpdatedAt = now;
+          room.lastUpdated = now;
+          if (!enabledVal) {
+            room.isSmartMcVisible = false;
+            room.isMcSpeaking = false;
+            room.activeMcAnnouncement = null;
+          }
+          if (!payload?.fromMaster) {
+            pushExpressCommand(room, 'PANTUN_ENABLED_UPDATE', { pantunEnabled: enabledVal, senderName: cleanSinger, pantunUpdatedAt: now }, cleanSinger, commandId);
+          }
+          broadcastToRoom(room, {
+            type: 'PANTUN_ENABLED_UPDATE',
+            roomId: room.roomId,
+            payload: { pantunEnabled: enabledVal, senderName: cleanSinger, pantunUpdatedAt: now },
+            timestamp: now,
+          });
+        }
+        break;
+      }
+
       case 'SYNC_STATE': {
         if (payload?.currentSong !== undefined) room.currentSong = payload.currentSong;
         if (payload?.currentSinger !== undefined) room.currentSinger = payload.currentSinger;
@@ -1735,6 +1779,8 @@ async function startServer() {
         isMuted: room.isMuted ?? false,
         theme: room.theme || 'militer',
         themeUpdatedAt: room.themeUpdatedAt || 0,
+        pantunEnabled: room.pantunEnabled !== false,
+        pantunUpdatedAt: room.pantunUpdatedAt || 0,
         clients: getRoomClientSummaries(room),
         clientCount: Math.max(1, room.clients.size),
         pendingCommands: room.pendingCommands,
@@ -1945,6 +1991,8 @@ async function startServer() {
           musicVolume: room.musicVolume ?? 100,
           isMuted: room.isMuted ?? false,
           theme: room.theme || 'militer',
+          pantunEnabled: room.pantunEnabled !== false,
+          pantunUpdatedAt: room.pantunUpdatedAt || 0,
           clientCount: room.clients.size,
           clients: getRoomClientSummaries(room),
           juryVotes: Array.from(room.juryVotes.values()),
@@ -2026,6 +2074,8 @@ async function startServer() {
                     isMuted: room.isMuted ?? false,
                     theme: room.theme || 'militer',
                     themeUpdatedAt: room.themeUpdatedAt || 0,
+                    pantunEnabled: room.pantunEnabled !== false,
+                    pantunUpdatedAt: room.pantunUpdatedAt || 0,
                     clientCount: room.clients.size,
                   },
                   timestamp: Date.now(),
@@ -2147,6 +2197,11 @@ async function startServer() {
 
           case 'SHOW_PANTUN':
           case 'TRIGGER_SMART_MC': {
+            if (room.pantunEnabled === false) {
+              room.isSmartMcVisible = false;
+              room.isMcSpeaking = false;
+              break;
+            }
             const now = Date.now();
             const mcId = msg.payload?.announcement?.id;
             if ((mcId && room.lastSmartMcId === mcId) || (room.isMcSpeaking && now - (room.lastSmartMcAt || 0) < 12000)) {
@@ -2585,6 +2640,29 @@ async function startServer() {
                 type: 'THEME_UPDATE',
                 roomId: room.roomId,
                 payload: { theme: newTheme, senderName: singerName, themeUpdatedAt: now },
+                timestamp: now,
+              });
+            }
+            break;
+          }
+
+          case 'PANTUN_ENABLED_UPDATE': {
+            const enabledVal = typeof msg.payload?.pantunEnabled === 'boolean' ? msg.payload.pantunEnabled : msg.pantunEnabled;
+            if (typeof enabledVal === 'boolean') {
+              const now = Date.now();
+              room.pantunEnabled = enabledVal;
+              room.pantunUpdatedAt = now;
+              room.lastUpdated = now;
+              if (!enabledVal) {
+                room.isSmartMcVisible = false;
+                room.isMcSpeaking = false;
+                room.activeMcAnnouncement = null;
+              }
+              pushExpressCommand(room, 'PANTUN_ENABLED_UPDATE', { pantunEnabled: enabledVal, senderName: singerName, pantunUpdatedAt: now }, singerName);
+              broadcastToRoom(room, {
+                type: 'PANTUN_ENABLED_UPDATE',
+                roomId: room.roomId,
+                payload: { pantunEnabled: enabledVal, senderName: singerName, pantunUpdatedAt: now },
                 timestamp: now,
               });
             }

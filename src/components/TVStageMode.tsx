@@ -65,6 +65,8 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
     resumeAudio,
     audioVolume,
     isMuted,
+    isPantunEnabled,
+    setIsPantunEnabled,
     triggerSmartMc,
     dismissSmartMc,
     connectionStatus,
@@ -1582,20 +1584,52 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
         {/* Kontrol Layar di Kanan */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '12px', borderLeft: '1px solid rgba(255,255,255,0.1)', flexShrink: 0, fontSize: '11px' }}>
           <button
+            id="tv-btn-toggle-pantun"
+            tabIndex={0}
+            onClick={() => setIsPantunEnabled(!isPantunEnabled)}
+            onKeyDown={(e) => {
+              const code = e.keyCode || e.which;
+              if (code === 13 || code === 23 || e.key === 'Enter') {
+                e.preventDefault();
+                setIsPantunEnabled(!isPantunEnabled);
+              }
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              color: '#ffffff',
+              backgroundColor: isPantunEnabled ? '#059669' : '#9f1239',
+              border: isPantunEnabled ? '2px solid #6ee7b7' : '2px solid #fda4af',
+              cursor: 'pointer',
+              padding: '3px 10px',
+              borderRadius: '6px',
+              fontWeight: 900,
+              fontSize: '11px',
+              outline: 'none',
+            }}
+            title={isPantunEnabled ? 'Matikan Pantun MC (Pantun tidak akan muncul)' : 'Aktifkan Pantun MC'}
+          >
+            <span>{isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}</span>
+          </button>
+          <button
             id="tv-btn-pantun-mc"
             tabIndex={0}
-            onClick={() =>
+            disabled={!isPantunEnabled}
+            onClick={() => {
+              if (!isPantunEnabled) return;
               triggerSmartMc({
                 singerName: defaultSingerName,
                 songTitle: currentSong?.title,
                 isManual: true,
                 broadcast: true,
-              })
-            }
+              });
+            }}
             onKeyDown={(e) => {
               const code = e.keyCode || e.which;
               if (code === 13 || code === 23 || e.key === 'Enter') {
                 e.preventDefault();
+                if (!isPantunEnabled) return;
                 triggerSmartMc({
                   singerName: defaultSingerName,
                   songTitle: currentSong?.title,
@@ -1608,17 +1642,18 @@ export const TVStageMode: React.FC<TVStageModeProps> = ({ standalone = false }) 
               display: 'flex',
               alignItems: 'center',
               gap: '4px',
-              color: '#020617',
-              backgroundColor: '#fbbf24',
-              border: '2px solid #fef08a',
-              cursor: 'pointer',
+              color: isPantunEnabled ? '#020617' : '#94a3b8',
+              backgroundColor: isPantunEnabled ? '#fbbf24' : '#334155',
+              border: isPantunEnabled ? '2px solid #fef08a' : '2px solid #475569',
+              cursor: isPantunEnabled ? 'pointer' : 'not-allowed',
+              opacity: isPantunEnabled ? 1 : 0.55,
               padding: '3px 10px',
               borderRadius: '6px',
               fontWeight: 900,
               fontSize: '11px',
               outline: 'none',
             }}
-            title="Panggil Pantun Smart MC Diskomlekau (Tekan OK/Enter pada Remote TV)"
+            title={isPantunEnabled ? 'Panggil Pantun Smart MC Diskomlekau (Tekan OK/Enter pada Remote TV)' : 'Pantun MC sedang OFF'}
           >
             <span>🎙️ Pantun MC</span>
           </button>

@@ -27,6 +27,7 @@ export type PeerAction =
   | 'TRIGGER_SMART_MC'
   | 'SHOW_PANTUN'
   | 'SMART_MC_STATUS'
+  | 'PANTUN_ENABLED_UPDATE'
   | 'UPDATE_MIC_LEVEL'
   | 'THEME_UPDATE'
   | 'PING'

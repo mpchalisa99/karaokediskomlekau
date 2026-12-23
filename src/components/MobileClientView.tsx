@@ -124,6 +124,21 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
   const lastThemeActionAtRef = useRef<number>(0);
   const currentTheme = THEMES[appTheme] || THEMES.militer;
 
+  // Global Pantun ON/OFF State (Synchronized across all screens)
+  const [isPantunEnabled, setIsPantunEnabledState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('diskomlekau_pantun_enabled_v1');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {}
+    return true;
+  });
+  const isPantunEnabledRef = useRef<boolean>(isPantunEnabled);
+  const lastPantunActionAtRef = useRef<number>(0);
+  useEffect(() => {
+    isPantunEnabledRef.current = isPantunEnabled;
+  }, [isPantunEnabled]);
+
   const setMcSpeakingLock = useCallback((speaking: boolean) => {
     if (mcSpeakingLockTimerRef.current) {
       clearTimeout(mcSpeakingLockTimerRef.current);
@@ -482,6 +497,18 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   localStorage.setItem('diskomlekau_app_theme_v1', data.room.theme);
                 } catch {}
               }
+              if (
+                Date.now() - lastPantunActionAtRef.current > 3000 &&
+                data.room.pantunUpdatedAt > 0 &&
+                typeof data.room.pantunEnabled === 'boolean'
+              ) {
+                isPantunEnabledRef.current = data.room.pantunEnabled;
+                setIsPantunEnabledState(data.room.pantunEnabled);
+                if (!data.room.pantunEnabled) setMcSpeakingLock(false);
+                try {
+                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(data.room.pantunEnabled));
+                } catch {}
+              }
               if (data.clientCount !== undefined) setClientCount(data.clientCount);
             }
           }
@@ -524,6 +551,18 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setAppThemeState(r.theme);
                 try {
                   localStorage.setItem('diskomlekau_app_theme_v1', r.theme);
+                } catch {}
+              }
+              if (
+                Date.now() - lastPantunActionAtRef.current > 3000 &&
+                r.pantunUpdatedAt > 0 &&
+                typeof r.pantunEnabled === 'boolean'
+              ) {
+                isPantunEnabledRef.current = r.pantunEnabled;
+                setIsPantunEnabledState(r.pantunEnabled);
+                if (!r.pantunEnabled) setMcSpeakingLock(false);
+                try {
+                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(r.pantunEnabled));
                 } catch {}
               }
               if (typeof syncData.clientCount === 'number') {
@@ -622,6 +661,15 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             localStorage.setItem('diskomlekau_app_theme_v1', stTheme);
           } catch {}
         }
+        const stPantun = data.payload?.pantunEnabled ?? data.pantunEnabled;
+        if (typeof stPantun === 'boolean' && Date.now() - lastPantunActionAtRef.current > 3000) {
+          isPantunEnabledRef.current = stPantun;
+          setIsPantunEnabledState(stPantun);
+          if (!stPantun) setMcSpeakingLock(false);
+          try {
+            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(stPantun));
+          } catch {}
+        }
         setIsConnected(true);
         setPeerConnectionState('connected');
       }
@@ -631,6 +679,18 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
           setAppThemeState(t);
           try {
             localStorage.setItem('diskomlekau_app_theme_v1', t);
+          } catch {}
+        }
+      }
+      if (data && data.action === 'PANTUN_ENABLED_UPDATE') {
+        const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+        if (typeof rawEnabled === 'boolean') {
+          lastPantunActionAtRef.current = Date.now();
+          isPantunEnabledRef.current = rawEnabled;
+          setIsPantunEnabledState(rawEnabled);
+          if (!rawEnabled) setMcSpeakingLock(false);
+          try {
+            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
           } catch {}
         }
       }
@@ -729,6 +789,59 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
     [roomId, clientId, sendWsReliable, sendPeerAction, showToast]
   );
 
+  const handleTogglePantun = useCallback(
+    (nextEnabled?: boolean) => {
+      const enabled = typeof nextEnabled === 'boolean' ? nextEnabled : !isPantunEnabledRef.current;
+      lastPantunActionAtRef.current = Date.now();
+      isPantunEnabledRef.current = enabled;
+      setIsPantunEnabledState(enabled);
+      if (!enabled) {
+        setMcSpeakingLock(false);
+      }
+      try {
+        localStorage.setItem('diskomlekau_pantun_enabled_v1', String(enabled));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('diskomlekau-pantun-toggle', { detail: enabled }));
+        }
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(`karaoke_channel_${roomId}`);
+          ch.postMessage({
+            type: 'PANTUN_ENABLED_UPDATE',
+            roomId,
+            payload: { enabled, pantunEnabled: enabled },
+            timestamp: Date.now(),
+          });
+          ch.close();
+        }
+      } catch {}
+
+      // 1. WebSocket broadcast
+      sendWsReliable('PANTUN_ENABLED_UPDATE', { enabled, pantunEnabled: enabled, senderName: singerNameRef.current });
+
+      // 2. PeerJS DataConnection broadcast
+      sendPeerAction('PANTUN_ENABLED_UPDATE', { enabled, pantunEnabled: enabled, senderName: singerNameRef.current });
+
+      // 3. Vercel / Express /api/room-sync reliable command + broadcast
+      fetch('/api/room-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId,
+          action: 'PANTUN_ENABLED_UPDATE',
+          pantunEnabled: enabled,
+          payload: { enabled, pantunEnabled: enabled, senderName: singerNameRef.current },
+          commandId: `pantun-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          clientId,
+          senderName: singerNameRef.current,
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+
+      showToast(enabled ? 'Pantun MC: ON' : 'Pantun MC: OFF (tidak akan muncul)');
+    },
+    [roomId, clientId, sendWsReliable, sendPeerAction, setMcSpeakingLock, showToast]
+  );
+
   useEffect(() => {
     try {
       if (typeof document !== 'undefined') {
@@ -749,8 +862,26 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
         setAppThemeState(e.newValue as CompactTheme);
       }
     };
+    const handleCustomPantun = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (typeof detail === 'boolean') {
+        isPantunEnabledRef.current = detail;
+        setIsPantunEnabledState(detail);
+        if (!detail) setMcSpeakingLock(false);
+      }
+    };
+    const handleStoragePantun = (e: StorageEvent) => {
+      if (e.key === 'diskomlekau_pantun_enabled_v1' && (e.newValue === 'true' || e.newValue === 'false')) {
+        const next = e.newValue === 'true';
+        isPantunEnabledRef.current = next;
+        setIsPantunEnabledState(next);
+        if (!next) setMcSpeakingLock(false);
+      }
+    };
     window.addEventListener('diskomlekau-theme-change', handleCustomTheme);
     window.addEventListener('storage', handleStorageTheme);
+    window.addEventListener('diskomlekau-pantun-toggle', handleCustomPantun);
+    window.addEventListener('storage', handleStoragePantun);
 
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
@@ -763,6 +894,13 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             if (incoming && THEMES[incoming]) {
               setAppThemeState(incoming);
             }
+          } else if (msg?.roomId === roomId && msg?.type === 'PANTUN_ENABLED_UPDATE') {
+            const rawEnabled = msg.payload?.enabled ?? msg.payload?.pantunEnabled ?? msg.pantunEnabled;
+            if (typeof rawEnabled === 'boolean') {
+              isPantunEnabledRef.current = rawEnabled;
+              setIsPantunEnabledState(rawEnabled);
+              if (!rawEnabled) setMcSpeakingLock(false);
+            }
           }
         };
       } catch {}
@@ -771,11 +909,13 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
     return () => {
       window.removeEventListener('diskomlekau-theme-change', handleCustomTheme);
       window.removeEventListener('storage', handleStorageTheme);
+      window.removeEventListener('diskomlekau-pantun-toggle', handleCustomPantun);
+      window.removeEventListener('storage', handleStoragePantun);
       try {
         channel?.close();
       } catch {}
     };
-  }, [roomId]);
+  }, [roomId, setMcSpeakingLock]);
 
   const connectToTvPeer = useCallback(() => {
     if (reconnectPeerTimerRef.current) {
@@ -1318,6 +1458,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
 
               case 'SHOW_PANTUN':
               case 'TRIGGER_SMART_MC':
+                if (!isPantunEnabledRef.current) break;
                 setMcSpeakingLock(true);
                 if (data.payload?.announcement) {
                   setLastMcPreview(data.payload.announcement);
@@ -1374,6 +1515,20 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   setAppThemeState(incomingTheme);
                   try {
                     localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                  } catch {}
+                }
+                break;
+              }
+
+              case 'PANTUN_ENABLED_UPDATE': {
+                const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+                if (typeof rawEnabled === 'boolean') {
+                  lastPantunActionAtRef.current = Date.now();
+                  isPantunEnabledRef.current = rawEnabled;
+                  setIsPantunEnabledState(rawEnabled);
+                  if (!rawEnabled) setMcSpeakingLock(false);
+                  try {
+                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
                   } catch {}
                 }
                 break;
@@ -1473,6 +1628,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             } else if (data.type === 'SMART_MC_STATUS') {
               setMcSpeakingLock(Boolean(data.payload?.isSpeaking));
             } else if (data.type === 'SHOW_PANTUN' || data.type === 'TRIGGER_SMART_MC') {
+              if (!isPantunEnabledRef.current) return;
               setMcSpeakingLock(true);
               if (data.payload?.announcement) setLastMcPreview(data.payload.announcement);
             } else if (data.type === 'TOGGLE_PAUSE') {
@@ -1499,6 +1655,17 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setAppThemeState(incomingTheme);
                 try {
                   localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
+                } catch {}
+              }
+            } else if (data.type === 'PANTUN_ENABLED_UPDATE') {
+              const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+              if (typeof rawEnabled === 'boolean') {
+                lastPantunActionAtRef.current = Date.now();
+                isPantunEnabledRef.current = rawEnabled;
+                setIsPantunEnabledState(rawEnabled);
+                if (!rawEnabled) setMcSpeakingLock(false);
+                try {
+                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
                 } catch {}
               }
             }
@@ -2157,6 +2324,10 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
 
   // Trigger Smart MC Pantun Diskomlekau on Master TV Screen (100% Local Engine, No API Key)
   const handleTriggerSmartMc = async (withScore?: number | null) => {
+    if (!isPantunEnabledRef.current) {
+      showToast('Pantun MC sedang OFF. Aktifkan dulu untuk menampilkan pantun.');
+      return;
+    }
     if (isMcSpeakingOnTv) {
       showToast('⏳ Tunggu pantun MC pertama selesai dibacakan di TV!');
       return;
@@ -2247,6 +2418,11 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
       lastHttpSyncAtRef.current = Date.now();
       try {
         const data = await smartMcRes.value.json();
+        if (data.skipped === 'pantun_disabled') {
+          setMcSpeakingLock(false);
+          showToast('Pantun MC sedang OFF di TV.');
+          return;
+        }
         if (data.skipped === 'mc_busy') {
           showToast('⏳ Pantun MC pertama sedang berlangsung di TV!');
           return;
@@ -2546,10 +2722,22 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               </button>
 
               <button
+                onClick={() => handleTogglePantun()}
+                className={`flex items-center gap-1 rounded-xl px-2.5 py-2 text-[10px] font-black shadow transition active:scale-95 border ${
+                  isPantunEnabled
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300'
+                    : 'bg-rose-900 hover:bg-rose-800 text-rose-100 border-rose-400'
+                }`}
+                title={isPantunEnabled ? 'Matikan Pantun MC' : 'Aktifkan Pantun MC'}
+              >
+                <span>{isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}</span>
+              </button>
+
+              <button
                 onClick={() => handleTriggerSmartMc()}
-                disabled={isMcSpeakingOnTv}
-                className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 px-2.5 py-2 text-[10px] font-black text-slate-950 shadow transition active:scale-95 border border-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                title={isMcSpeakingOnTv ? 'Tunggu pantun MC pertama selesai' : 'Panggil Pantun Smart MC Diskomlekau di Layar TV'}
+                disabled={!isPantunEnabled || isMcSpeakingOnTv}
+                className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 px-2.5 py-2 text-[10px] font-black text-slate-950 shadow transition active:scale-95 border border-emerald-300 disabled:opacity-45 disabled:cursor-not-allowed"
+                title={!isPantunEnabled ? 'Pantun MC sedang OFF' : isMcSpeakingOnTv ? 'Tunggu pantun MC pertama selesai' : 'Panggil Pantun Smart MC Diskomlekau di Layar TV'}
               >
                 <span>{isMcSpeakingOnTv ? '⏳ MC Bicara' : '🎙️ Pantun MC'}</span>
               </button>
@@ -2558,11 +2746,21 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
         ) : (
           <div className="flex items-center justify-between gap-2 text-xs text-slate-300 py-1 flex-wrap">
             <span>Belum ada lagu yang diputar di TV.</span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                onClick={() => handleTogglePantun()}
+                className={`rounded-xl px-2.5 py-1.5 text-[11px] font-black shadow border active:scale-95 transition ${
+                  isPantunEnabled
+                    ? 'bg-emerald-600 text-white border-emerald-300'
+                    : 'bg-rose-900 text-rose-100 border-rose-400'
+                }`}
+              >
+                {isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}
+              </button>
               <button
                 onClick={() => handleTriggerSmartMc()}
-                disabled={isMcSpeakingOnTv}
-                className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 shadow border border-emerald-300 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!isPantunEnabled || isMcSpeakingOnTv}
+                className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 shadow border border-emerald-300 active:scale-95 transition disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {isMcSpeakingOnTv ? '⏳ MC Bicara...' : '🎙️ Pantun MC'}
               </button>
@@ -3874,11 +4072,39 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
+              {/* TOGGLE ON/OFF PANTUN MC */}
+              <button
+                onClick={() => handleTogglePantun()}
+                className={`col-span-2 flex items-center justify-between rounded-2xl border-2 px-3.5 py-2.5 text-left text-white shadow-lg active:scale-95 transition cursor-pointer ${
+                  isPantunEnabled
+                    ? 'bg-emerald-950/90 border-emerald-400'
+                    : 'bg-rose-950/90 border-rose-400'
+                }`}
+              >
+                <div>
+                  <h4 className="text-xs font-black uppercase tracking-wide">
+                    Status Pantun MC: {isPantunEnabled ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}
+                  </h4>
+                  <p className="text-[11px] text-slate-200">
+                    {isPantunEnabled
+                      ? 'Pantun tampil otomatis di awal lagu & bisa dipanggil manual.'
+                      : 'Pantun dimatikan — tidak akan muncul di layar TV.'}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-xl px-3 py-1.5 text-xs font-black uppercase shadow shrink-0 ${
+                    isPantunEnabled ? 'bg-emerald-400 text-slate-950' : 'bg-rose-500 text-white'
+                  }`}
+                >
+                  {isPantunEnabled ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
               {/* SMART MC DISKOMLEKAU - PANTUN JENAKA & SUARA BAHASA INDONESIA */}
               <button
                 onClick={() => handleTriggerSmartMc()}
-                disabled={isMcSpeakingOnTv}
-                className="col-span-2 flex items-center justify-between rounded-2xl bg-gradient-to-r from-emerald-950 via-teal-900 to-sky-950 border-2 border-emerald-400 p-3.5 text-left text-white shadow-xl shadow-emerald-950/70 active:scale-95 transition cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                disabled={!isPantunEnabled || isMcSpeakingOnTv}
+                className="col-span-2 flex items-center justify-between rounded-2xl bg-gradient-to-r from-emerald-950 via-teal-900 to-sky-950 border-2 border-emerald-400 p-3.5 text-left text-white shadow-xl shadow-emerald-950/70 active:scale-95 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="flex items-center gap-3">
                   <span className="text-4xl animate-pulse">🎙️</span>
@@ -3887,14 +4113,16 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                       PANTUN MC DISKOMLEKAU
                     </h4>
                     <p className="text-[11px] text-sky-200 mt-0.5">
-                      {isMcSpeakingOnTv
+                      {!isPantunEnabled
+                        ? 'Pantun MC sedang OFF. Nyalakan tombol di atas untuk mengaktifkan.'
+                        : isMcSpeakingOnTv
                         ? 'Pantun MC pertama sedang dibacakan di TV, harap tunggu...'
                         : 'Tampilkan banner & bacakan pantun jenaka TNI AU di TV! 🔊'}
                     </p>
                   </div>
                 </div>
                 <span className="rounded-xl bg-emerald-400 px-3 py-1.5 text-xs font-black uppercase text-slate-950 shadow shrink-0">
-                  {isMcSpeakingOnTv ? 'Berbicara...' : 'Pantun MC'}
+                  {!isPantunEnabled ? 'OFF' : isMcSpeakingOnTv ? 'Berbicara...' : 'Pantun MC'}
                 </span>
               </button>
 

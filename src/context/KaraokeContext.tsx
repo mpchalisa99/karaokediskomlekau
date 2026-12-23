@@ -112,6 +112,8 @@ interface KaraokeContextType {
   getJuryAverageSummary: () => JuryScoreSummary;
 
   // Smart MC Diskomlekau (100% Local Pantun & Indonesian Voice/TTS)
+  isPantunEnabled: boolean;
+  setIsPantunEnabled: (enabled: boolean) => void;
   activeMcAnnouncement: SmartMcAnnouncement | null;
   isMcSpeaking: boolean;
   isSmartMcVisible: boolean;
@@ -390,6 +392,73 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       window.removeEventListener('storage', handleStorageTheme);
     };
   }, []);
+
+  const [isPantunEnabled, setIsPantunEnabledState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('diskomlekau_pantun_enabled_v1');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {}
+    return true;
+  });
+  const isPantunEnabledRef = useRef<boolean>(isPantunEnabled);
+  const lastPantunActionAtRef = useRef<number>(0);
+
+  const setIsPantunEnabled = useCallback((enabled: boolean) => {
+    const next = Boolean(enabled);
+    lastPantunActionAtRef.current = Date.now();
+    isPantunEnabledRef.current = next;
+    setIsPantunEnabledState(next);
+    try {
+      localStorage.setItem('diskomlekau_pantun_enabled_v1', String(next));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('diskomlekau-pantun-toggle', { detail: next }));
+      }
+    } catch {}
+    broadcastMessageRef.current?.('PANTUN_ENABLED_UPDATE', { enabled: next, pantunEnabled: next });
+    peerConnectionsRef.current.forEach((c) => {
+      if (c.open) {
+        try {
+          c.send({ action: 'PANTUN_ENABLED_UPDATE' as any, payload: { enabled: next, pantunEnabled: next } });
+        } catch {}
+      }
+    });
+    fetch('/api/room-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId,
+        action: 'PANTUN_ENABLED_UPDATE',
+        pantunEnabled: next,
+        payload: { enabled: next, pantunEnabled: next, fromMaster: true },
+      }),
+    }).catch(() => {});
+  }, [roomId]);
+
+  useEffect(() => {
+    const handleCustomPantun = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (typeof detail === 'boolean') {
+        lastPantunActionAtRef.current = Date.now();
+        isPantunEnabledRef.current = detail;
+        setIsPantunEnabledState(detail);
+      }
+    };
+    const handleStoragePantun = (e: StorageEvent) => {
+      if (e.key === 'diskomlekau_pantun_enabled_v1' && (e.newValue === 'true' || e.newValue === 'false')) {
+        const next = e.newValue === 'true';
+        lastPantunActionAtRef.current = Date.now();
+        isPantunEnabledRef.current = next;
+        setIsPantunEnabledState(next);
+      }
+    };
+    window.addEventListener('diskomlekau-pantun-toggle', handleCustomPantun);
+    window.addEventListener('storage', handleStoragePantun);
+    return () => {
+      window.removeEventListener('diskomlekau-pantun-toggle', handleCustomPantun);
+      window.removeEventListener('storage', handleStoragePantun);
+    };
+  }, []);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
     typeof navigator !== 'undefined' && navigator.onLine === false ? 'disconnected' : 'reconnecting'
   );
@@ -493,7 +562,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         } catch {}
       };
 
-      if (isCompactModeRef.current) {
+      if (isCompactModeRef.current || !isPantunEnabledRef.current) {
         isPlayingRef.current = true;
         setIsPlaying(true);
         return;
@@ -843,6 +912,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       isMuted,
       isMcSpeaking: isMcSpeakingRef.current,
       theme: appThemeRef.current,
+      pantunEnabled: isPantunEnabledRef.current,
       fromMaster: true,
     };
 
@@ -1010,6 +1080,19 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               document.documentElement.setAttribute('data-theme', incomingTheme);
             } catch {}
           }
+          if (
+            Date.now() - lastPantunActionAtRef.current > 3000 &&
+            data.room.pantunUpdatedAt > 0 &&
+            typeof data.room.pantunEnabled === 'boolean' &&
+            data.room.pantunEnabled !== isPantunEnabledRef.current
+          ) {
+            const incomingPantun = data.room.pantunEnabled;
+            isPantunEnabledRef.current = incomingPantun;
+            setIsPantunEnabledState(incomingPantun);
+            try {
+              localStorage.setItem('diskomlekau_pantun_enabled_v1', String(incomingPantun));
+            } catch {}
+          }
           if (data.clientCount !== undefined) {
             setRemoteConnectedDevices((prev) => (prev === data.clientCount ? prev : data.clientCount));
           }
@@ -1137,6 +1220,19 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                       document.documentElement.setAttribute('data-theme', incomingTheme);
                     } catch {}
                   }
+                  if (
+                    Date.now() - lastPantunActionAtRef.current > 3000 &&
+                    data.payload.pantunUpdatedAt > 0 &&
+                    typeof data.payload.pantunEnabled === 'boolean' &&
+                    data.payload.pantunEnabled !== isPantunEnabledRef.current
+                  ) {
+                    const incomingPantun = data.payload.pantunEnabled;
+                    isPantunEnabledRef.current = incomingPantun;
+                    setIsPantunEnabledState(incomingPantun);
+                    try {
+                      localStorage.setItem('diskomlekau_pantun_enabled_v1', String(incomingPantun));
+                    } catch {}
+                  }
                   if (data.payload.clientCount !== undefined) {
                     setRemoteConnectedDevices((prev) => (prev === data.payload.clientCount ? prev : data.payload.clientCount));
                   }
@@ -1232,6 +1328,19 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   try {
                     localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
                     document.documentElement.setAttribute('data-theme', incomingTheme);
+                  } catch {}
+                }
+                break;
+              }
+
+              case 'PANTUN_ENABLED_UPDATE': {
+                const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+                if (typeof rawEnabled === 'boolean') {
+                  lastPantunActionAtRef.current = Date.now();
+                  isPantunEnabledRef.current = rawEnabled;
+                  setIsPantunEnabledState(rawEnabled);
+                  try {
+                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
                   } catch {}
                 }
                 break;
@@ -1359,6 +1468,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
               case 'SHOW_PANTUN':
               case 'TRIGGER_SMART_MC': {
+                if (!isPantunEnabledRef.current) break;
                 const incomingId = data.payload?.announcement?.id;
                 const alreadyHandled = Boolean(incomingId && processedMcIdsRef.current.has(incomingId));
                 if (!alreadyHandled) {
@@ -1511,6 +1621,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 applyServerClients(data.payload.clients);
               }
             } else if (data.type === 'SHOW_PANTUN' || data.type === 'TRIGGER_SMART_MC') {
+              if (!isPantunEnabledRef.current) return;
               const incomingId = data.payload?.announcement?.id;
               const alreadyHandled = Boolean(incomingId && processedMcIdsRef.current.has(incomingId));
               if (!alreadyHandled && !isMcSpeakingRef.current && !isSmartMcPlaying()) {
@@ -1553,6 +1664,16 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 try {
                   localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
                   document.documentElement.setAttribute('data-theme', incomingTheme);
+                } catch {}
+              }
+            } else if (data.type === 'PANTUN_ENABLED_UPDATE') {
+              const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+              if (typeof rawEnabled === 'boolean') {
+                lastPantunActionAtRef.current = Date.now();
+                isPantunEnabledRef.current = rawEnabled;
+                setIsPantunEnabledState(rawEnabled);
+                try {
+                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
                 } catch {}
               }
             }
@@ -1735,6 +1856,18 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   } catch {}
                 }
                 break;
+              case 'PANTUN_ENABLED_UPDATE': {
+                const rawEnabled = p.enabled ?? p.pantunEnabled ?? cmd.pantunEnabled;
+                if (typeof rawEnabled === 'boolean') {
+                  lastPantunActionAtRef.current = Date.now();
+                  isPantunEnabledRef.current = rawEnabled;
+                  setIsPantunEnabledState(rawEnabled);
+                  try {
+                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                  } catch {}
+                }
+                break;
+              }
             }
           }
         }
@@ -1752,6 +1885,21 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           try {
             localStorage.setItem('diskomlekau_app_theme_v1', syncedTheme);
             document.documentElement.setAttribute('data-theme', syncedTheme);
+          } catch {}
+        }
+
+        // 0d. Sinkronisasi status ON/OFF pantun dari serverRoom
+        if (
+          Date.now() - lastPantunActionAtRef.current > 3000 &&
+          serverRoom.pantunUpdatedAt > 0 &&
+          typeof serverRoom.pantunEnabled === 'boolean' &&
+          serverRoom.pantunEnabled !== isPantunEnabledRef.current
+        ) {
+          const syncedPantun = serverRoom.pantunEnabled;
+          isPantunEnabledRef.current = syncedPantun;
+          setIsPantunEnabledState(syncedPantun);
+          try {
+            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(syncedPantun));
           } catch {}
         }
 
@@ -1874,7 +2022,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         }
 
         // 3. Sinkronisasi Pantun Smart MC manual dari /api/room-sync
-        if (serverRoom.isSmartMcVisible && serverRoom.activeMcAnnouncement?.id) {
+        if (isPantunEnabledRef.current && serverRoom.isSmartMcVisible && serverRoom.activeMcAnnouncement?.id) {
           const mcAnn = serverRoom.activeMcAnnouncement;
           if (!processedMcIdsRef.current.has(mcAnn.id)) {
             triggerSmartMcRef.current({
@@ -2006,6 +2154,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             break;
           case 'SHOW_PANTUN':
           case 'TRIGGER_SMART_MC':
+            if (!isPantunEnabledRef.current) break;
             if (!isMcSpeakingRef.current && !isSmartMcPlaying()) {
               const singer = msg.payload?.namaVokalis || msg.payload?.singerName || currentSingerNameRef.current || defaultSingerName;
               const song = msg.payload?.judulLagu || msg.payload?.songTitle || currentSong?.title;
@@ -2043,6 +2192,18 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               try {
                 localStorage.setItem('diskomlekau_app_theme_v1', incomingTheme);
                 document.documentElement.setAttribute('data-theme', incomingTheme);
+              } catch {}
+            }
+            break;
+          }
+          case 'PANTUN_ENABLED_UPDATE': {
+            const rawEnabled = msg.payload?.enabled ?? msg.payload?.pantunEnabled ?? (msg as any).pantunEnabled;
+            if (typeof rawEnabled === 'boolean') {
+              lastPantunActionAtRef.current = Date.now();
+              isPantunEnabledRef.current = rawEnabled;
+              setIsPantunEnabledState(rawEnabled);
+              try {
+                localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
               } catch {}
             }
             break;
@@ -2099,6 +2260,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         'SMART_MC_STATUS',
         'SYNC_STATE',
         'THEME_UPDATE',
+        'PANTUN_ENABLED_UPDATE',
       ]);
       if (criticalTypes.has(type)) {
         if (pendingMessagesRef.current.length >= 25) {
@@ -2626,6 +2788,21 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     }
   }, [isCompactMode, clearSmartMcImmediately]);
 
+  // Saat toggle Pantun dimatikan (OFF), segera hentikan/sembunyikan pantun aktif, batalkan prefetch,
+  // dan langsung jalankan lagu apabila sedang menunggu pantun selesai
+  useEffect(() => {
+    isPantunEnabledRef.current = isPantunEnabled;
+    if (!isPantunEnabled) {
+      cancelPantunPrefetch();
+      clearSmartMcImmediately();
+      const pendingPlay = pendingAutoPlayCallbackRef.current;
+      if (pendingPlay) {
+        pendingAutoPlayCallbackRef.current = null;
+        pendingPlay();
+      }
+    }
+  }, [isPantunEnabled, clearSmartMcImmediately]);
+
   // Cache pantun otomatis per lagu saat masuk antrean (dibatasi 1-2 lagu terdepan, debounce 1.5s, maks 1 request aktif)
   const upcomingPantunKey = queue
     .slice(0, 2)
@@ -2633,9 +2810,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     .join('|');
 
   useEffect(() => {
-    if (isCompactMode || !upcomingPantunKey) return;
+    if (isCompactMode || !isPantunEnabled || !upcomingPantunKey) return;
     const timer = setTimeout(() => {
-      if (isCompactModeRef.current) return;
+      if (isCompactModeRef.current || !isPantunEnabledRef.current) return;
       const snapshot = queueRef.current.slice(0, 2).map((item) => ({
         songId: item.song.id,
         songTitle: item.song.title,
@@ -2646,7 +2823,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       }
     }, 1500);
     return () => clearTimeout(timer);
-  }, [upcomingPantunKey, isCompactMode]);
+  }, [upcomingPantunKey, isCompactMode, isPantunEnabled]);
 
   // Play Song Immediately
   const playSongNow = useCallback(
@@ -3069,7 +3246,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
   }, [isPlaying, currentSong?.id]);
 
   const replaySmartMcSpeech = useCallback(() => {
-    if (isCompactModeRef.current) return;
+    if (isCompactModeRef.current || !isPantunEnabledRef.current) return;
     const currentAnn = getSmartMcSnapshot().activeMcAnnouncement;
     if (!currentAnn) return;
     // Cegah pantun/suara MC baru memotong pantun yang masih aktif berbicara
@@ -3175,8 +3352,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         } catch {}
       };
 
-      // Nonaktifkan total pantun saat berada dalam Mode Compact
-      if (isCompactModeRef.current) {
+      // Nonaktifkan total pantun saat berada dalam Mode Compact atau tombol Pantun diset OFF
+      if (isCompactModeRef.current || !isPantunEnabledRef.current) {
         fireSpeechEndOnce(false);
         return;
       }
@@ -3767,6 +3944,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             musicVolume: audioVolumeRef.current,
             isMuted: isMutedRef.current,
             theme: appThemeRef.current,
+            pantunEnabled: isPantunEnabledRef.current,
           },
           clientCount: Math.max(1, peerConnectionsRef.current.size + 1),
         });
@@ -3960,6 +4138,37 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 }
                 break;
 
+              case 'PANTUN_ENABLED_UPDATE': {
+                const rawEnabled = data.payload?.enabled ?? data.payload?.pantunEnabled ?? data.pantunEnabled;
+                if (typeof rawEnabled === 'boolean') {
+                  lastPantunActionAtRef.current = Date.now();
+                  isPantunEnabledRef.current = rawEnabled;
+                  setIsPantunEnabledState(rawEnabled);
+                  try {
+                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                  } catch {}
+                  peerConnectionsRef.current.forEach((c) => {
+                    if (c !== conn && c.open) {
+                      try {
+                        c.send({ action: 'PANTUN_ENABLED_UPDATE', payload: { enabled: rawEnabled, pantunEnabled: rawEnabled } });
+                      } catch {}
+                    }
+                  });
+                  broadcastMessageRef.current?.('PANTUN_ENABLED_UPDATE', { enabled: rawEnabled, pantunEnabled: rawEnabled });
+                  fetch('/api/room-sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      roomId,
+                      action: 'PANTUN_ENABLED_UPDATE',
+                      pantunEnabled: rawEnabled,
+                      payload: { enabled: rawEnabled, pantunEnabled: rawEnabled },
+                    }),
+                  }).catch(() => {});
+                }
+                break;
+              }
+
               case 'SUBMIT_JURY_SCORE':
                 if (data.payload && typeof data.payload.score === 'number') {
                   const jName = (data.payload.juryName || data.senderName || 'Prajurit (HP)').trim();
@@ -4000,6 +4209,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
               case 'SHOW_PANTUN':
               case 'TRIGGER_SMART_MC': {
+                if (!isPantunEnabledRef.current) break;
                 const incomingId = data.payload?.announcement?.id;
                 const alreadyHandled = Boolean(incomingId && processedMcIdsRef.current.has(incomingId));
                 if (!alreadyHandled) {
@@ -4256,6 +4466,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
         juryVotes,
         submitJuryVote,
         getJuryAverageSummary,
+        isPantunEnabled,
+        setIsPantunEnabled,
         activeMcAnnouncement: getSmartMcSnapshot().activeMcAnnouncement,
         isMcSpeaking: getSmartMcSnapshot().isMcSpeaking,
         isSmartMcVisible: getSmartMcSnapshot().isSmartMcVisible,

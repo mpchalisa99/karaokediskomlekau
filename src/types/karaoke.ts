@@ -234,6 +234,7 @@ export type WebSocketMessageType =
   | 'TRIGGER_SMART_MC'
   | 'SHOW_PANTUN'
   | 'SMART_MC_STATUS'
+  | 'PANTUN_ENABLED_UPDATE'
   | 'THEME_UPDATE';
 
 export interface WebSocketMessage {
