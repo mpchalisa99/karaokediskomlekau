@@ -124,14 +124,17 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
   const lastThemeActionAtRef = useRef<number>(0);
   const currentTheme = THEMES[appTheme] || THEMES.militer;
 
-  // Global Pantun ON/OFF State (Synchronized across all screens)
+  // Global Pantun ON/OFF State (Synchronized across all screens, DEFAULT WAJIB OFF)
   const [isPantunEnabled, setIsPantunEnabledState] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('diskomlekau_pantun_enabled_v1');
-      if (saved === 'false') return false;
-      if (saved === 'true') return true;
+      const sessionVal = sessionStorage.getItem('diskomlekau_pantun_enabled_v2');
+      if (sessionVal === 'true') return true;
+      if (sessionVal === 'false') return false;
+      const localVal = localStorage.getItem('diskomlekau_pantun_enabled_v2');
+      if (localVal === 'true') return true;
+      if (localVal === 'false') return false;
     } catch {}
-    return true;
+    return false; // DEFAULT WAJIB OFF (false)
   });
   const isPantunEnabledRef = useRef<boolean>(isPantunEnabled);
   const lastPantunActionAtRef = useRef<number>(0);
@@ -506,7 +509,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setIsPantunEnabledState(data.room.pantunEnabled);
                 if (!data.room.pantunEnabled) setMcSpeakingLock(false);
                 try {
-                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(data.room.pantunEnabled));
+                  sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(data.room.pantunEnabled));
+                  localStorage.setItem('diskomlekau_pantun_enabled_v2', String(data.room.pantunEnabled));
                 } catch {}
               }
               if (data.clientCount !== undefined) setClientCount(data.clientCount);
@@ -562,7 +566,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setIsPantunEnabledState(r.pantunEnabled);
                 if (!r.pantunEnabled) setMcSpeakingLock(false);
                 try {
-                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(r.pantunEnabled));
+                  sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(r.pantunEnabled));
+                  localStorage.setItem('diskomlekau_pantun_enabled_v2', String(r.pantunEnabled));
                 } catch {}
               }
               if (typeof syncData.clientCount === 'number') {
@@ -667,7 +672,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
           setIsPantunEnabledState(stPantun);
           if (!stPantun) setMcSpeakingLock(false);
           try {
-            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(stPantun));
+            sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(stPantun));
+            localStorage.setItem('diskomlekau_pantun_enabled_v2', String(stPantun));
           } catch {}
         }
         setIsConnected(true);
@@ -690,7 +696,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
           setIsPantunEnabledState(rawEnabled);
           if (!rawEnabled) setMcSpeakingLock(false);
           try {
-            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+            sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+            localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
           } catch {}
         }
       }
@@ -799,7 +806,9 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
         setMcSpeakingLock(false);
       }
       try {
-        localStorage.setItem('diskomlekau_pantun_enabled_v1', String(enabled));
+        sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(enabled));
+        localStorage.setItem('diskomlekau_pantun_enabled_v2', String(enabled));
+        localStorage.removeItem('diskomlekau_pantun_enabled_v1');
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('diskomlekau-pantun-toggle', { detail: enabled }));
         }
@@ -871,7 +880,7 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
       }
     };
     const handleStoragePantun = (e: StorageEvent) => {
-      if (e.key === 'diskomlekau_pantun_enabled_v1' && (e.newValue === 'true' || e.newValue === 'false')) {
+      if ((e.key === 'diskomlekau_pantun_enabled_v2' || e.key === 'diskomlekau_pantun_enabled_v1') && (e.newValue === 'true' || e.newValue === 'false')) {
         const next = e.newValue === 'true';
         isPantunEnabledRef.current = next;
         setIsPantunEnabledState(next);
@@ -1528,7 +1537,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                   setIsPantunEnabledState(rawEnabled);
                   if (!rawEnabled) setMcSpeakingLock(false);
                   try {
-                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                    sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                    localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                   } catch {}
                 }
                 break;
@@ -1665,7 +1675,8 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
                 setIsPantunEnabledState(rawEnabled);
                 if (!rawEnabled) setMcSpeakingLock(false);
                 try {
-                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                  sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                  localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                 } catch {}
               }
             }
@@ -2722,14 +2733,20 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
               </button>
 
               <button
+                type="button"
                 onClick={() => handleTogglePantun()}
-                className={`flex items-center gap-1 rounded-xl px-2.5 py-2 text-[10px] font-black shadow transition active:scale-95 border ${
+                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[10px] font-black shadow transition active:scale-95 border ${
                   isPantunEnabled
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300'
-                    : 'bg-rose-900 hover:bg-rose-800 text-rose-100 border-rose-400'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-300 shadow-emerald-950/40'
+                    : 'bg-rose-950/90 hover:bg-rose-900 text-rose-200 border-rose-500/70 shadow-rose-950/40'
                 }`}
-                title={isPantunEnabled ? 'Matikan Pantun MC' : 'Aktifkan Pantun MC'}
+                title={isPantunEnabled ? 'Matikan Pantun MC (Pantun tidak akan muncul)' : 'Aktifkan Pantun MC'}
               >
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 transition-colors ${
+                    isPantunEnabled ? 'bg-emerald-300 animate-pulse' : 'bg-rose-400'
+                  }`}
+                />
                 <span>{isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}</span>
               </button>
 
@@ -2748,14 +2765,21 @@ export const MobileClientView: React.FC<MobileClientViewProps> = ({
             <span>Belum ada lagu yang diputar di TV.</span>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
+                type="button"
                 onClick={() => handleTogglePantun()}
-                className={`rounded-xl px-2.5 py-1.5 text-[11px] font-black shadow border active:scale-95 transition ${
+                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-black shadow border active:scale-95 transition ${
                   isPantunEnabled
                     ? 'bg-emerald-600 text-white border-emerald-300'
-                    : 'bg-rose-900 text-rose-100 border-rose-400'
+                    : 'bg-rose-950/90 text-rose-200 border-rose-500/70'
                 }`}
+                title={isPantunEnabled ? 'Matikan Pantun MC (Pantun tidak akan muncul)' : 'Aktifkan Pantun MC'}
               >
-                {isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 transition-colors ${
+                    isPantunEnabled ? 'bg-emerald-300 animate-pulse' : 'bg-rose-400'
+                  }`}
+                />
+                <span>{isPantunEnabled ? 'Pantun: ON' : 'Pantun: OFF'}</span>
               </button>
               <button
                 onClick={() => handleTriggerSmartMc()}

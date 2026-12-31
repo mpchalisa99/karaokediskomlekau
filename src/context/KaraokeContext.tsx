@@ -395,11 +395,14 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
 
   const [isPantunEnabled, setIsPantunEnabledState] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('diskomlekau_pantun_enabled_v1');
-      if (saved === 'false') return false;
-      if (saved === 'true') return true;
+      const sessionVal = sessionStorage.getItem('diskomlekau_pantun_enabled_v2');
+      if (sessionVal === 'true') return true;
+      if (sessionVal === 'false') return false;
+      const localVal = localStorage.getItem('diskomlekau_pantun_enabled_v2');
+      if (localVal === 'true') return true;
+      if (localVal === 'false') return false;
     } catch {}
-    return true;
+    return false; // DEFAULT WAJIB OFF (false)
   });
   const isPantunEnabledRef = useRef<boolean>(isPantunEnabled);
   const lastPantunActionAtRef = useRef<number>(0);
@@ -410,7 +413,9 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
     isPantunEnabledRef.current = next;
     setIsPantunEnabledState(next);
     try {
-      localStorage.setItem('diskomlekau_pantun_enabled_v1', String(next));
+      sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(next));
+      localStorage.setItem('diskomlekau_pantun_enabled_v2', String(next));
+      localStorage.removeItem('diskomlekau_pantun_enabled_v1');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('diskomlekau-pantun-toggle', { detail: next }));
       }
@@ -445,7 +450,7 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
       }
     };
     const handleStoragePantun = (e: StorageEvent) => {
-      if (e.key === 'diskomlekau_pantun_enabled_v1' && (e.newValue === 'true' || e.newValue === 'false')) {
+      if ((e.key === 'diskomlekau_pantun_enabled_v2' || e.key === 'diskomlekau_pantun_enabled_v1') && (e.newValue === 'true' || e.newValue === 'false')) {
         const next = e.newValue === 'true';
         lastPantunActionAtRef.current = Date.now();
         isPantunEnabledRef.current = next;
@@ -1090,7 +1095,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
             isPantunEnabledRef.current = incomingPantun;
             setIsPantunEnabledState(incomingPantun);
             try {
-              localStorage.setItem('diskomlekau_pantun_enabled_v1', String(incomingPantun));
+              sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(incomingPantun));
+              localStorage.setItem('diskomlekau_pantun_enabled_v2', String(incomingPantun));
             } catch {}
           }
           if (data.clientCount !== undefined) {
@@ -1230,7 +1236,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                     isPantunEnabledRef.current = incomingPantun;
                     setIsPantunEnabledState(incomingPantun);
                     try {
-                      localStorage.setItem('diskomlekau_pantun_enabled_v1', String(incomingPantun));
+                      sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(incomingPantun));
+                      localStorage.setItem('diskomlekau_pantun_enabled_v2', String(incomingPantun));
                     } catch {}
                   }
                   if (data.payload.clientCount !== undefined) {
@@ -1340,7 +1347,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   isPantunEnabledRef.current = rawEnabled;
                   setIsPantunEnabledState(rawEnabled);
                   try {
-                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                    sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                    localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                   } catch {}
                 }
                 break;
@@ -1673,7 +1681,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                 isPantunEnabledRef.current = rawEnabled;
                 setIsPantunEnabledState(rawEnabled);
                 try {
-                  localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                  sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                  localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                 } catch {}
               }
             }
@@ -1863,7 +1872,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   isPantunEnabledRef.current = rawEnabled;
                   setIsPantunEnabledState(rawEnabled);
                   try {
-                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                    sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                    localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                   } catch {}
                 }
                 break;
@@ -1899,7 +1909,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
           isPantunEnabledRef.current = syncedPantun;
           setIsPantunEnabledState(syncedPantun);
           try {
-            localStorage.setItem('diskomlekau_pantun_enabled_v1', String(syncedPantun));
+            sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(syncedPantun));
+            localStorage.setItem('diskomlekau_pantun_enabled_v2', String(syncedPantun));
           } catch {}
         }
 
@@ -2203,7 +2214,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
               isPantunEnabledRef.current = rawEnabled;
               setIsPantunEnabledState(rawEnabled);
               try {
-                localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
               } catch {}
             }
             break;
@@ -4145,7 +4157,8 @@ export const KaraokeProvider: React.FC<{ children: React.ReactNode; initialIsTvM
                   isPantunEnabledRef.current = rawEnabled;
                   setIsPantunEnabledState(rawEnabled);
                   try {
-                    localStorage.setItem('diskomlekau_pantun_enabled_v1', String(rawEnabled));
+                    sessionStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
+                    localStorage.setItem('diskomlekau_pantun_enabled_v2', String(rawEnabled));
                   } catch {}
                   peerConnectionsRef.current.forEach((c) => {
                     if (c !== conn && c.open) {
